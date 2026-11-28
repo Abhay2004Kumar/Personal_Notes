@@ -1,0 +1,1192 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as ImagePicker from 'expo-image-picker';
+import {
+  AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  Check,
+  FilePlus2,
+  ImagePlus,
+  Indent,
+  ListTree,
+  Menu,
+  MoreHorizontal,
+  Outdent,
+  Plus,
+  RotateCcw,
+  Trash2,
+  X,
+} from 'lucide-react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Image,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { EditorToolbar } from '@/components/editor/EditorToolbar';
+import { BlockRow, type BlockTextInputRef } from '@/components/editor/BlockRow';
+import { HeadingOutlineModal } from '@/components/editor/HeadingOutlineModal';
+import type { UploadedImagePayload } from '@/components/editor/ImageBlockCard';
+import { SLASH_COMMANDS, SlashMenuModal } from '@/components/editor/SlashMenuModal';
+import { Button } from '@/components/ui/button';
+import { Separator } from '@/components/ui/separator';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Text } from '@/components/ui/text';
+import { SidebarDrawer } from '@/components/workspace/SidebarDrawer';
+import { useAuth } from '@/context/AuthContext';
+import { api, resolveMediaUrl, type LocalImageAsset } from '@/lib/api';
+import {
+  createBlockItem,
+  deleteBlockPromoteChildren,
+  diffDirtyBlockIds,
+  flattenBlocksWithDepth,
+  generateBlockId,
+  indentBlock,
+  insertSiblingAfter,
+  moveBlockByOffset,
+  normalizeBlocks,
+  outdentBlock,
+  transformBlockType,
+} from '@/lib/blockTree';
+import type {
+  BlockItem,
+  BlockProperties,
+  BlockType,
+  PageItem,
+  SyncStatus,
+} from '@/types/notion';
+
+const BLOCK_SYNC_DEBOUNCE_MS = 500;
+const PAGE_SYNC_DEBOUNCE_MS = 450;
+
+const PRESET_ICONS = [
+  '📄', '📝', '🚀', '💡', '📚', '✅', '🧠', '🎯',
+  '🗂️', '🛠️', '🧪', '🎨', '📌', '⚡', '🌱', '🔒',
+];
+
+export function MobileWorkspace() {
+  const { user, logout } = useAuth();
+  const [pages, setPages] = useState<PageItem[]>([]);
+  const [loadingPages, setLoadingPages] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [activePageId, setActivePageId] = useState<string | null>(null);
+  const [blocks, setBlocks] = useState<BlockItem[]>([]);
+  const [loadingBlocks, setLoadingBlocks] = useState(false);
+
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [pageActionsOpen, setPageActionsOpen] = useState(false);
+  const [iconPickerOpen, setIconPickerOpen] = useState(false);
+  const [slashModalBlockId, setSlashModalBlockId] = useState<string | null>(null);
+  const [slashInitialQuery, setSlashInitialQuery] = useState('');
+  const [actionSheetBlockId, setActionSheetBlockId] = useState<string | null>(null);
+  const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
+
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+  const inputRefs = useRef<Map<string, BlockTextInputRef>>(new Map());
+  const blockYMapRef = useRef<Map<string, number>>(new Map());
+  const pendingFocusIdRef = useRef<string | null>(null);
+
+  const activePageIdRef = useRef<string | null>(null);
+  const blocksRef = useRef<BlockItem[]>([]);
+  const dirtyBlockIdsRef = useRef<Set<string>>(new Set());
+  const deletedBlockIdsRef = useRef<Set<string>>(new Set());
+  const blockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingPageUpdatesRef = useRef<
+    Map<string, Partial<Pick<PageItem, 'title' | 'icon' | 'coverUrl' | 'isArchived'>>>
+  >(new Map());
+  const pageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    activePageIdRef.current = activePageId;
+  }, [activePageId]);
+
+  const activePages = useMemo(() => pages.filter((p) => !p.isArchived), [pages]);
+  const archivedPages = useMemo(() => pages.filter((p) => p.isArchived), [pages]);
+  const activePage = useMemo(
+    () => pages.find((p) => p._id === activePageId) ?? null,
+    [pages, activePageId]
+  );
+
+  const childPages = useMemo(() => {
+    if (!activePage) return [];
+    return pages.filter((p) => p.parentPageId === activePage._id && !p.isArchived);
+  }, [pages, activePage]);
+
+  const flattenedBlocks = useMemo(() => flattenBlocksWithDepth(blocks), [blocks]);
+
+  const registerInputRef = useCallback((blockId: string, ref: BlockTextInputRef | null) => {
+    if (ref) {
+      inputRefs.current.set(blockId, ref);
+    } else {
+      inputRefs.current.delete(blockId);
+    }
+  }, []);
+
+  const focusBlock = useCallback((blockId: string) => {
+    pendingFocusIdRef.current = blockId;
+    setFocusedBlockId(blockId);
+    setTimeout(() => {
+      const input = inputRefs.current.get(blockId);
+      if (input) {
+        input.focus();
+        pendingFocusIdRef.current = null;
+      }
+    }, 60);
+  }, []);
+
+  useEffect(() => {
+    const id = pendingFocusIdRef.current;
+    if (id) {
+      const input = inputRefs.current.get(id);
+      if (input) {
+        input.focus();
+        pendingFocusIdRef.current = null;
+      }
+    }
+  }, [blocks]);
+
+  const flushBlockSync = useCallback(async (targetPageId?: string | null) => {
+    const pageId = targetPageId ?? activePageIdRef.current;
+    if (!pageId) return;
+
+    if (blockTimerRef.current) {
+      clearTimeout(blockTimerRef.current);
+      blockTimerRef.current = null;
+    }
+
+    const dirtyIds = Array.from(dirtyBlockIdsRef.current);
+    const deleteIds = Array.from(deletedBlockIdsRef.current);
+    if (dirtyIds.length === 0 && deleteIds.length === 0) return;
+
+    const map = new Map(blocksRef.current.map((b) => [b._id, b]));
+    const upserts = dirtyIds
+      .map((id) => map.get(id))
+      .filter((b): b is BlockItem => Boolean(b && b.pageId === pageId))
+      .map((b) => ({
+        _id: b._id,
+        parentId: b.parentId ?? null,
+        type: b.type,
+        properties: b.properties,
+        children: b.children,
+        order: b.order,
+      }));
+
+    if (upserts.length === 0 && deleteIds.length === 0) {
+      dirtyBlockIdsRef.current.clear();
+      deletedBlockIdsRef.current.clear();
+      return;
+    }
+
+    for (const id of dirtyIds) dirtyBlockIdsRef.current.delete(id);
+    for (const id of deleteIds) deletedBlockIdsRef.current.delete(id);
+
+    setSyncStatus('saving');
+    setSyncError(null);
+
+    try {
+      await api.blocks.batch({ pageId, upserts, deletes: deleteIds });
+      if (dirtyBlockIdsRef.current.size === 0 && deletedBlockIdsRef.current.size === 0) {
+        setSyncStatus('saved');
+      }
+    } catch (err) {
+      for (const id of dirtyIds) dirtyBlockIdsRef.current.add(id);
+      for (const id of deleteIds) deletedBlockIdsRef.current.add(id);
+      setSyncStatus('error');
+      setSyncError(err instanceof Error ? err.message : 'Sync failed');
+    }
+  }, []);
+
+  const flushPageMetaSync = useCallback(async () => {
+    if (pageTimerRef.current) {
+      clearTimeout(pageTimerRef.current);
+      pageTimerRef.current = null;
+    }
+
+    const entries = Array.from(pendingPageUpdatesRef.current.entries());
+    if (entries.length === 0) return;
+
+    pendingPageUpdatesRef.current.clear();
+    setSyncStatus('saving');
+    setSyncError(null);
+
+    try {
+      await Promise.all(
+        entries.map(async ([pageId, patch]) => {
+          const { page: updated } = await api.pages.update(pageId, patch);
+          setPages((prev) => prev.map((p) => (p._id === updated._id ? updated : p)));
+        })
+      );
+      if (dirtyBlockIdsRef.current.size === 0 && deletedBlockIdsRef.current.size === 0) {
+        setSyncStatus('saved');
+      }
+    } catch (err) {
+      for (const [id, patch] of entries) {
+        const existing = pendingPageUpdatesRef.current.get(id) ?? {};
+        pendingPageUpdatesRef.current.set(id, { ...patch, ...existing });
+      }
+      setSyncStatus('error');
+      setSyncError(err instanceof Error ? err.message : 'Failed to save page');
+    }
+  }, []);
+
+  const loadPages = useCallback(async () => {
+    if (!user) return;
+    setLoadingPages(true);
+    try {
+      const { pages: fetched } = await api.pages.list({ includeArchived: true });
+      setPages(fetched);
+
+      const savedId = await AsyncStorage.getItem(`pn_last_page_${user._id}`);
+      const exists = savedId && fetched.some((p) => p._id === savedId);
+
+      if (exists && savedId) {
+        setActivePageId(savedId);
+      } else {
+        const firstActive = fetched.find((p) => !p.isArchived) ?? fetched[0] ?? null;
+        setActivePageId(firstActive ? firstActive._id : null);
+      }
+    } finally {
+      setLoadingPages(false);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void loadPages();
+  }, [loadPages]);
+
+  const loadBlocksForPage = useCallback(async (pageId: string) => {
+    setLoadingBlocks(true);
+    try {
+      const { page, blocks: fetchedBlocks } = await api.pages.getBlocks(pageId);
+      const normalized = normalizeBlocks(fetchedBlocks);
+      blocksRef.current = normalized;
+      dirtyBlockIdsRef.current.clear();
+      deletedBlockIdsRef.current.clear();
+      blockYMapRef.current.clear();
+      setBlocks(normalized);
+      setPages((prev) => prev.map((p) => (p._id === page._id ? page : p)));
+      setSyncStatus('saved');
+      setSyncError(null);
+    } catch (err) {
+      setSyncStatus('error');
+      setSyncError(err instanceof Error ? err.message : 'Failed to load blocks');
+    } finally {
+      setLoadingBlocks(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!activePageId || !user) return;
+    void AsyncStorage.setItem(`pn_last_page_${user._id}`, activePageId);
+    void loadBlocksForPage(activePageId);
+  }, [activePageId, loadBlocksForPage, user]);
+
+  const handleRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await loadPages();
+      if (activePageIdRef.current) {
+        await loadBlocksForPage(activePageIdRef.current);
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }, [loadBlocksForPage, loadPages]);
+
+  const handleSelectPage = useCallback(
+    async (nextPageId: string) => {
+      if (nextPageId === activePageIdRef.current) return;
+      await Promise.all([
+        flushBlockSync(activePageIdRef.current),
+        flushPageMetaSync(),
+      ]);
+      setFocusedBlockId(null);
+      setActivePageId(nextPageId);
+    },
+    [flushBlockSync, flushPageMetaSync]
+  );
+
+  const handleCreatePage = useCallback(
+    async (parentPageId: string | null = null): Promise<PageItem> => {
+      await Promise.all([
+        flushBlockSync(activePageIdRef.current),
+        flushPageMetaSync(),
+      ]);
+
+      const { page: created, blocks: initialBlocks } = await api.pages.create({
+        title: 'Untitled',
+        icon: '📄',
+        parentPageId,
+      });
+
+      setPages((prev) => [created, ...prev]);
+      blocksRef.current = initialBlocks;
+      dirtyBlockIdsRef.current.clear();
+      deletedBlockIdsRef.current.clear();
+      setBlocks(initialBlocks);
+      setActivePageId(created._id);
+      setSyncStatus('saved');
+      return created;
+    },
+    [flushBlockSync, flushPageMetaSync]
+  );
+
+  const handleUpdateActivePage = useCallback(
+    (updates: Partial<Pick<PageItem, 'title' | 'icon' | 'coverUrl' | 'isArchived'>>) => {
+      const pageId = activePageIdRef.current;
+      if (!pageId) return;
+
+      setPages((prev) =>
+        prev.map((p) => (p._id === pageId ? { ...p, ...updates } : p))
+      );
+
+      const prevPatch = pendingPageUpdatesRef.current.get(pageId) ?? {};
+      pendingPageUpdatesRef.current.set(pageId, { ...prevPatch, ...updates });
+      setSyncStatus('saving');
+
+      const immediate =
+        updates.icon !== undefined ||
+        updates.coverUrl !== undefined ||
+        updates.isArchived !== undefined;
+
+      if (immediate) {
+        void flushPageMetaSync();
+        return;
+      }
+
+      if (pageTimerRef.current) clearTimeout(pageTimerRef.current);
+      pageTimerRef.current = setTimeout(() => {
+        void flushPageMetaSync();
+      }, PAGE_SYNC_DEBOUNCE_MS);
+    },
+    [flushPageMetaSync]
+  );
+
+  const handleArchivePage = useCallback(async (pageId: string) => {
+    const res = await api.pages.delete(pageId, false);
+    const archivedSet = new Set(res.archivedPageIds ?? [pageId]);
+
+    setPages((prev) => {
+      const next = prev.map((p) =>
+        archivedSet.has(p._id) ? { ...p, isArchived: true } : p
+      );
+      if (activePageIdRef.current && archivedSet.has(activePageIdRef.current)) {
+        const fallback = next.find((p) => !p.isArchived) ?? null;
+        setActivePageId(fallback ? fallback._id : null);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleRestorePage = useCallback(async (pageId: string) => {
+    const { page: restored } = await api.pages.update(pageId, { isArchived: false });
+    setPages((prev) => prev.map((p) => (p._id === restored._id ? restored : p)));
+    setActivePageId(restored._id);
+  }, []);
+
+  const handlePermanentDeletePage = useCallback(async (pageId: string) => {
+    const res = await api.pages.delete(pageId, true);
+    const deletedSet = new Set(res.deletedPageIds ?? [pageId]);
+
+    setPages((prev) => {
+      const remaining = prev.filter((p) => !deletedSet.has(p._id));
+      if (activePageIdRef.current && deletedSet.has(activePageIdRef.current)) {
+        const fallback = remaining.find((p) => !p.isArchived) ?? remaining[0] ?? null;
+        setActivePageId(fallback ? fallback._id : null);
+      }
+      return remaining;
+    });
+  }, []);
+
+  const handleBlocksChange = useCallback(
+    (
+      nextBlocks: BlockItem[],
+      options?: { immediate?: boolean; deletedIds?: string[] }
+    ) => {
+      const changedIds = diffDirtyBlockIds(blocksRef.current, nextBlocks);
+      for (const id of changedIds) {
+        dirtyBlockIdsRef.current.add(id);
+        deletedBlockIdsRef.current.delete(id);
+      }
+      if (options?.deletedIds) {
+        for (const delId of options.deletedIds) {
+          dirtyBlockIdsRef.current.delete(delId);
+          deletedBlockIdsRef.current.add(delId);
+        }
+      }
+
+      blocksRef.current = nextBlocks;
+      setBlocks(nextBlocks);
+      setSyncStatus('saving');
+
+      if (options?.immediate) {
+        void flushBlockSync(activePageIdRef.current);
+        return;
+      }
+
+      if (blockTimerRef.current) clearTimeout(blockTimerRef.current);
+      blockTimerRef.current = setTimeout(() => {
+        void flushBlockSync(activePageIdRef.current);
+      }, BLOCK_SYNC_DEBOUNCE_MS);
+    },
+    [flushBlockSync]
+  );
+
+  const handleUploadImageAsset = useCallback(
+    async (asset: LocalImageAsset): Promise<UploadedImagePayload> => {
+      setSyncStatus('saving');
+      try {
+        const res = await api.uploads.image(asset);
+        setSyncStatus('saved');
+        return { url: res.url, publicId: res.publicId };
+      } catch (err) {
+        setSyncStatus('error');
+        setSyncError(err instanceof Error ? err.message : 'Image upload failed');
+        throw err;
+      }
+    },
+    []
+  );
+
+  const handlePickCoverImage = useCallback(async () => {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) return;
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      quality: 0.85,
+    });
+    if (result.canceled || !result.assets?.[0]) return;
+
+    const asset = result.assets[0];
+    const uploaded = await handleUploadImageAsset({
+      uri: asset.uri,
+      fileName: asset.fileName,
+      mimeType: asset.mimeType,
+    });
+    handleUpdateActivePage({ coverUrl: uploaded.url });
+  }, [handleUpdateActivePage, handleUploadImageAsset]);
+
+  const handleTextChange = useCallback(
+    (blockId: string, nextText: string) => {
+      const next = blocks.map((b) =>
+        b._id === blockId
+          ? { ...b, properties: { ...b.properties, text: nextText } }
+          : b
+      );
+      handleBlocksChange(next, { immediate: false });
+
+      if (nextText === '/') {
+        setSlashInitialQuery('');
+        setSlashModalBlockId(blockId);
+      } else if (nextText.startsWith('/')) {
+        setSlashInitialQuery(nextText.slice(1));
+      }
+    },
+    [blocks, handleBlocksChange]
+  );
+
+  const handleEnterKey = useCallback(
+    (blockId: string) => {
+      if (!activePageId) return;
+      const current = blocks.find((b) => b._id === blockId);
+      if (!current) return;
+
+      const isList =
+        current.type === 'bulleted_list' ||
+        current.type === 'numbered_list' ||
+        current.type === 'to_do';
+
+      if (isList && (current.properties.text ?? '').trim() === '') {
+        const next = transformBlockType(blocks, blockId, 'paragraph');
+        handleBlocksChange(next, { immediate: true });
+        focusBlock(blockId);
+        return;
+      }
+
+      const nextType: BlockType = isList ? current.type : 'paragraph';
+      const newBlock = createBlockItem(activePageId, {
+        type: nextType,
+        properties: nextType === 'to_do' ? { text: '', checked: false } : { text: '' },
+      });
+      const next = insertSiblingAfter(blocks, blockId, newBlock);
+      handleBlocksChange(next, { immediate: true });
+      focusBlock(newBlock._id);
+    },
+    [activePageId, blocks, focusBlock, handleBlocksChange]
+  );
+
+  const handleDeleteBlock = useCallback(
+    (blockId: string) => {
+      if (!activePageId) return;
+      const idx = flattenedBlocks.findIndex((entry) => entry.block._id === blockId);
+      const prevId = idx > 0 ? flattenedBlocks[idx - 1]?.block._id : null;
+
+      if (blocks.length <= 1) {
+        const replacementId = generateBlockId();
+        const reset = [
+          createBlockItem(activePageId, {
+            _id: replacementId,
+            type: 'paragraph',
+            properties: { text: '' },
+          }),
+        ];
+        handleBlocksChange(reset, { immediate: true, deletedIds: [blockId] });
+        focusBlock(replacementId);
+        return;
+      }
+
+      const { nextBlocks, deletedIds } = deleteBlockPromoteChildren(blocks, blockId);
+      handleBlocksChange(nextBlocks, { immediate: true, deletedIds });
+      if (prevId) focusBlock(prevId);
+    },
+    [activePageId, blocks, flattenedBlocks, focusBlock, handleBlocksChange]
+  );
+
+  const handleBackspaceEmpty = useCallback(
+    (blockId: string) => {
+      const target = blocks.find((b) => b._id === blockId);
+      if (!target) return;
+
+      if (target.type !== 'paragraph' && target.type !== 'divider') {
+        const converted = transformBlockType(blocks, blockId, 'paragraph');
+        handleBlocksChange(converted, { immediate: true });
+        focusBlock(blockId);
+        return;
+      }
+
+      if (target.parentId) {
+        const outdented = outdentBlock(blocks, blockId);
+        handleBlocksChange(outdented, { immediate: true });
+        focusBlock(blockId);
+        return;
+      }
+
+      handleDeleteBlock(blockId);
+    },
+    [blocks, focusBlock, handleBlocksChange, handleDeleteBlock]
+  );
+
+  const handleSlashSelect = useCallback(
+    async (chosenType: BlockType) => {
+      const blockId = slashModalBlockId;
+      setSlashModalBlockId(null);
+      setSlashInitialQuery('');
+      if (!blockId || !activePageId) return;
+
+      const target = blocks.find((b) => b._id === blockId);
+      if (!target) return;
+
+      const cleanedText = (target.properties.text ?? '')
+        .replace(/^\/[^\s]*\s?/, '')
+        .trimStart();
+
+      if (chosenType === 'page') {
+        const { page: subpage } = await api.pages.create({
+          title: 'Untitled Sub-page',
+          icon: '📄',
+          parentPageId: activePageId,
+        });
+        setPages((prev) => [subpage, ...prev]);
+        const next = transformBlockType(blocks, blockId, 'page', {
+          text: subpage.title,
+          targetPageId: subpage._id,
+        });
+        handleBlocksChange(next, { immediate: true });
+        return;
+      }
+
+      const next = transformBlockType(blocks, blockId, chosenType, {
+        text: chosenType === 'divider' || chosenType === 'image' ? '' : cleanedText,
+      });
+      handleBlocksChange(next, { immediate: true });
+
+      if (chosenType !== 'divider' && chosenType !== 'image') {
+        focusBlock(blockId);
+      }
+    },
+    [activePageId, blocks, focusBlock, handleBlocksChange, slashModalBlockId]
+  );
+
+  const handleInsertImageBlockFromToolbar = useCallback(() => {
+    if (!activePageId) return;
+    const anchorId =
+      focusedBlockId ?? flattenedBlocks[flattenedBlocks.length - 1]?.block._id ?? null;
+    const imgBlock = createBlockItem(activePageId, {
+      type: 'image',
+      properties: { width: 100 },
+    });
+    const next = insertSiblingAfter(blocks, anchorId, imgBlock);
+    handleBlocksChange(next, { immediate: true });
+    setFocusedBlockId(imgBlock._id);
+  }, [activePageId, blocks, flattenedBlocks, focusedBlockId, handleBlocksChange]);
+
+  const handleAddSiblingFromToolbar = useCallback(() => {
+    if (!activePageId) return;
+    const anchorId =
+      focusedBlockId ?? flattenedBlocks[flattenedBlocks.length - 1]?.block._id ?? null;
+    const newBlk = createBlockItem(activePageId, {
+      type: 'paragraph',
+      properties: { text: '' },
+    });
+    const next = insertSiblingAfter(blocks, anchorId, newBlk);
+    handleBlocksChange(next, { immediate: true });
+    focusBlock(newBlk._id);
+  }, [activePageId, blocks, flattenedBlocks, focusBlock, focusedBlockId, handleBlocksChange]);
+
+  const handleJumpToHeading = useCallback(
+    (blockId: string) => {
+      const y = blockYMapRef.current.get(blockId);
+      if (y !== undefined) {
+        scrollViewRef.current?.scrollTo({
+          y: Math.max(0, y),
+          animated: true,
+        });
+      }
+      focusBlock(blockId);
+    },
+    [focusBlock]
+  );
+
+  if (!user) return null;
+
+  const actionSheetBlock = actionSheetBlockId
+    ? blocks.find((b) => b._id === actionSheetBlockId) ?? null
+    : null;
+
+  return (
+    <SafeAreaView className="flex-1 bg-background" edges={['top', 'left', 'right']}>
+      {/* Sticky Top App Bar */}
+      <View className="h-13 flex-row items-center justify-between border-b border-border bg-background px-3 py-2">
+        <View className="flex-1 flex-row items-center gap-2 pr-2">
+          <Pressable
+            onPress={() => setDrawerOpen(true)}
+            accessibilityLabel="Open workspace drawer"
+            className="h-9 w-9 items-center justify-center rounded-md active:bg-accent"
+          >
+            <Menu size={20} color="#EBEBEB" />
+          </Pressable>
+
+          {activePage && (
+            <Pressable
+              onPress={() => setDrawerOpen(true)}
+              className="flex-1 flex-row items-center gap-1.5"
+            >
+              <Text className="text-base">{activePage.icon || '📄'}</Text>
+              <Text numberOfLines={1} className="flex-1 text-sm font-medium text-foreground">
+                {activePage.title || 'Untitled'}
+              </Text>
+            </Pressable>
+          )}
+        </View>
+
+        <View className="flex-row items-center gap-1.5">
+          {syncStatus === 'saving' && (
+            <View className="flex-row items-center gap-1 px-2">
+              <ActivityIndicator size="small" color="#FBBF24" />
+              <Text className="text-[11px] text-amber-400">Saving</Text>
+            </View>
+          )}
+          {syncStatus === 'saved' && (
+            <View className="flex-row items-center gap-1 px-2">
+              <Check size={13} color="#34D399" />
+              <Text className="text-[11px] text-emerald-400">Saved</Text>
+            </View>
+          )}
+          {syncStatus === 'error' && (
+            <Pressable
+              onPress={() => {
+                void flushPageMetaSync();
+                if (activePage) void flushBlockSync(activePage._id);
+              }}
+              className="flex-row items-center gap-1 rounded bg-destructive/20 px-2 py-1"
+            >
+              <AlertCircle size={13} color="#E04F4F" />
+              <Text className="text-[11px] text-destructive">Retry</Text>
+            </Pressable>
+          )}
+
+          {activePage && (
+            <>
+              <Pressable
+                onPress={() => setOutlineOpen(true)}
+                accessibilityLabel="Open heading outline"
+                className="h-9 w-9 items-center justify-center rounded-md active:bg-accent"
+              >
+                <ListTree size={18} color="#EBEBEB" />
+              </Pressable>
+
+              <Pressable
+                onPress={() => setPageActionsOpen(true)}
+                accessibilityLabel="Page actions"
+                className="h-9 w-9 items-center justify-center rounded-md active:bg-accent"
+              >
+                <MoreHorizontal size={18} color="#EBEBEB" />
+              </Pressable>
+            </>
+          )}
+        </View>
+      </View>
+
+      {/* Main Content + Keyboard Toolbar */}
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        className="flex-1"
+      >
+        {loadingPages ? (
+          <View className="gap-4 p-6">
+            <Skeleton className="h-10 w-56" />
+            <Skeleton className="h-5 w-full" />
+            <Skeleton className="h-5 w-4/5" />
+            <Skeleton className="h-5 w-3/5" />
+          </View>
+        ) : !activePage ? (
+          <View className="flex-1 items-center justify-center px-6">
+            <Text className="text-lg font-semibold text-foreground">
+              No active pages
+            </Text>
+            <Text className="mt-1 text-center text-sm text-muted-foreground">
+              Create a new page or restore one from Trash.
+            </Text>
+            <Button onPress={() => void handleCreatePage(null)} className="mt-4">
+              <FilePlus2 size={16} color="#191919" />
+              <Text>Create New Page</Text>
+            </Button>
+          </View>
+        ) : (
+          <>
+            {activePage.isArchived && (
+              <View className="flex-row items-center justify-between border-b border-amber-800/60 bg-amber-950/40 px-4 py-2">
+                <Text className="flex-1 pr-2 text-xs text-amber-200">
+                  This page is in Trash.
+                </Text>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onPress={() => void handleRestorePage(activePage._id)}
+                  className="h-8 border-amber-700/60"
+                >
+                  <RotateCcw size={13} color="#FDE68A" />
+                  <Text className="text-xs text-amber-100">Restore</Text>
+                </Button>
+              </View>
+            )}
+
+            <ScrollView
+              ref={scrollViewRef}
+              className="flex-1"
+              keyboardShouldPersistTaps="handled"
+              refreshControl={
+                <RefreshControl
+                  refreshing={refreshing}
+                  onRefresh={() => void handleRefresh()}
+                  tintColor="#EBEBEB"
+                />
+              }
+            >
+              {/* Optional Cover Image */}
+              {activePage.coverUrl && (
+                <View className="relative h-36 w-full border-b border-border bg-card">
+                  <Image
+                    source={{ uri: resolveMediaUrl(activePage.coverUrl) }}
+                    resizeMode="cover"
+                    className="h-full w-full"
+                  />
+                  <Pressable
+                    onPress={() => handleUpdateActivePage({ coverUrl: null })}
+                    className="absolute right-3 top-3 rounded-md bg-black/70 px-2.5 py-1"
+                  >
+                    <Text className="text-xs text-white">Remove cover</Text>
+                  </Pressable>
+                </View>
+              )}
+
+              {/* Page Icon + Editable Title + Sub-pages */}
+              <View className="px-4 pb-3 pt-6">
+                <View className="flex-row items-start gap-3">
+                  <Pressable
+                    onPress={() => setIconPickerOpen(true)}
+                    className="h-12 w-12 items-center justify-center rounded-lg bg-card"
+                  >
+                    <Text className="text-3xl">{activePage.icon || '📄'}</Text>
+                  </Pressable>
+
+                  <TextInput
+                    value={activePage.title}
+                    onChangeText={(title) => handleUpdateActivePage({ title })}
+                    placeholder="Untitled"
+                    placeholderTextColor="#5C5C5C"
+                    multiline
+                    className="flex-1 pt-1 text-3xl font-bold text-foreground"
+                  />
+                </View>
+
+                {childPages.length > 0 && (
+                  <View className="mt-3 flex-row flex-wrap gap-2">
+                    {childPages.map((child) => (
+                      <Pressable
+                        key={child._id}
+                        onPress={() => void handleSelectPage(child._id)}
+                        className="flex-row items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 active:bg-accent"
+                      >
+                        <Text className="text-xs">{child.icon || '📄'}</Text>
+                        <Text numberOfLines={1} className="max-w-[150px] text-xs font-medium text-foreground">
+                          {child.title || 'Untitled'}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+              </View>
+
+              {/* Blocks List */}
+              {loadingBlocks ? (
+                <View className="flex-row items-center gap-2 px-5 py-6">
+                  <ActivityIndicator size="small" color="#9B9B9B" />
+                  <Text className="text-xs text-muted-foreground">
+                    Loading blocks from MongoDB...
+                  </Text>
+                </View>
+              ) : (
+                <View className="gap-0.5 px-3 pb-16">
+                  {flattenedBlocks.map(({ block, depth, numberedIndex }) => (
+                    <BlockRow
+                      key={block._id}
+                      block={block}
+                      depth={depth}
+                      numberedIndex={numberedIndex}
+                      isFocused={focusedBlockId === block._id}
+                      allPages={pages}
+                      registerInputRef={registerInputRef}
+                      onLayoutBlock={(id, y) => blockYMapRef.current.set(id, y)}
+                      onFocusBlock={setFocusedBlockId}
+                      onTextChange={handleTextChange}
+                      onEnterKey={handleEnterKey}
+                      onBackspaceEmpty={handleBackspaceEmpty}
+                      onUpdateProperties={(id, updates, immediate) => {
+                        const next = blocks.map((b) =>
+                          b._id === id
+                            ? { ...b, properties: { ...b.properties, ...updates } }
+                            : b
+                        );
+                        handleBlocksChange(next, { immediate });
+                      }}
+                      onUploadImageAsset={handleUploadImageAsset}
+                      onDeleteBlock={handleDeleteBlock}
+                      onOpenBlockActions={(id) => setActionSheetBlockId(id)}
+                      onSelectPage={(id) => void handleSelectPage(id)}
+                    />
+                  ))}
+
+                  <Pressable
+                    onPress={handleAddSiblingFromToolbar}
+                    className="mt-3 flex-row items-center gap-2 rounded-lg px-3 py-3 active:bg-accent/40"
+                  >
+                    <Plus size={16} color="#737373" />
+                    <Text className="text-sm text-muted-foreground">Tap to add a block</Text>
+                  </Pressable>
+                </View>
+              )}
+            </ScrollView>
+
+            <EditorToolbar
+              hasFocusedBlock={Boolean(focusedBlockId)}
+              onOpenSlashMenu={() => {
+                const targetId =
+                  focusedBlockId ??
+                  flattenedBlocks[flattenedBlocks.length - 1]?.block._id ??
+                  null;
+                if (targetId) {
+                  setSlashInitialQuery('');
+                  setSlashModalBlockId(targetId);
+                }
+              }}
+              onIndent={() => {
+                if (!focusedBlockId) return;
+                const next = indentBlock(blocks, focusedBlockId);
+                if (next !== blocks) handleBlocksChange(next, { immediate: true });
+              }}
+              onOutdent={() => {
+                if (!focusedBlockId) return;
+                const next = outdentBlock(blocks, focusedBlockId);
+                if (next !== blocks) handleBlocksChange(next, { immediate: true });
+              }}
+              onMoveUp={() => {
+                if (!focusedBlockId) return;
+                const next = moveBlockByOffset(blocks, focusedBlockId, 'up');
+                if (next !== blocks) handleBlocksChange(next, { immediate: true });
+              }}
+              onMoveDown={() => {
+                if (!focusedBlockId) return;
+                const next = moveBlockByOffset(blocks, focusedBlockId, 'down');
+                if (next !== blocks) handleBlocksChange(next, { immediate: true });
+              }}
+              onInsertImage={handleInsertImageBlockFromToolbar}
+              onAddSibling={handleAddSiblingFromToolbar}
+              onDeleteFocused={() => {
+                if (focusedBlockId) handleDeleteBlock(focusedBlockId);
+              }}
+            />
+          </>
+        )}
+      </KeyboardAvoidingView>
+
+      {/* Sidebar Drawer */}
+      <SidebarDrawer
+        visible={drawerOpen}
+        user={user}
+        pages={activePages}
+        archivedPages={archivedPages}
+        activePageId={activePageId}
+        loading={loadingPages}
+        onClose={() => setDrawerOpen(false)}
+        onSelectPage={(id) => void handleSelectPage(id)}
+        onCreatePage={async (parentId) => {
+          await handleCreatePage(parentId ?? null);
+        }}
+        onArchivePage={handleArchivePage}
+        onRestorePage={handleRestorePage}
+        onPermanentDeletePage={handlePermanentDeletePage}
+        onLogout={logout}
+      />
+
+      {/* Right-Side Heading Outline Modal */}
+      <HeadingOutlineModal
+        visible={outlineOpen}
+        blocks={blocks}
+        activeBlockId={focusedBlockId}
+        onClose={() => setOutlineOpen(false)}
+        onJumpToHeading={handleJumpToHeading}
+      />
+
+      {/* Slash Command Sheet */}
+      <SlashMenuModal
+        visible={Boolean(slashModalBlockId)}
+        initialQuery={slashInitialQuery}
+        onClose={() => {
+          setSlashModalBlockId(null);
+          setSlashInitialQuery('');
+        }}
+        onSelect={(type) => void handleSlashSelect(type)}
+      />
+
+      {/* Icon Picker Modal */}
+      <Modal
+        visible={iconPickerOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIconPickerOpen(false)}
+      >
+        <View className="flex-1 items-center justify-center bg-black/65 px-6">
+          <View className="w-full max-w-sm rounded-xl border border-border bg-card p-4">
+            <View className="mb-3 flex-row items-center justify-between">
+              <Text className="text-sm font-semibold text-foreground">Choose Icon</Text>
+              <Pressable onPress={() => setIconPickerOpen(false)}>
+                <X size={18} color="#9B9B9B" />
+              </Pressable>
+            </View>
+            <View className="flex-row flex-wrap justify-between gap-2">
+              {PRESET_ICONS.map((emoji) => (
+                <Pressable
+                  key={emoji}
+                  onPress={() => {
+                    handleUpdateActivePage({ icon: emoji });
+                    setIconPickerOpen(false);
+                  }}
+                  className="h-11 w-11 items-center justify-center rounded-lg bg-background active:bg-accent"
+                >
+                  <Text className="text-2xl">{emoji}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Page Actions Sheet */}
+      <Modal
+        visible={pageActionsOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setPageActionsOpen(false)}
+      >
+        <View className="flex-1 justify-end bg-black/60">
+          <Pressable className="flex-1" onPress={() => setPageActionsOpen(false)} />
+          <View className="gap-1 rounded-t-2xl border-t border-border bg-card p-4 pb-8">
+            {syncError && (
+              <Text className="mb-2 text-xs text-destructive">{syncError}</Text>
+            )}
+            <Pressable
+              onPress={() => {
+                setPageActionsOpen(false);
+                void handlePickCoverImage();
+              }}
+              className="flex-row items-center gap-3 rounded-lg px-3 py-3 active:bg-accent"
+            >
+              <ImagePlus size={18} color="#EBEBEB" />
+              <Text className="text-sm text-foreground">
+                {activePage?.coverUrl ? 'Change cover image' : 'Add cover image'}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setPageActionsOpen(false);
+                if (activePage) void handleCreatePage(activePage._id);
+              }}
+              className="flex-row items-center gap-3 rounded-lg px-3 py-3 active:bg-accent"
+            >
+              <FilePlus2 size={18} color="#EBEBEB" />
+              <Text className="text-sm text-foreground">New sub-page</Text>
+            </Pressable>
+            <Separator className="my-1" />
+            {activePage?.isArchived ? (
+              <Pressable
+                onPress={() => {
+                  setPageActionsOpen(false);
+                  void handleRestorePage(activePage._id);
+                }}
+                className="flex-row items-center gap-3 rounded-lg px-3 py-3 active:bg-accent"
+              >
+                <RotateCcw size={18} color="#EBEBEB" />
+                <Text className="text-sm text-foreground">Restore from Trash</Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={() => {
+                  setPageActionsOpen(false);
+                  if (activePage) void handleArchivePage(activePage._id);
+                }}
+                className="flex-row items-center gap-3 rounded-lg px-3 py-3 active:bg-destructive/20"
+              >
+                <Trash2 size={18} color="#E04F4F" />
+                <Text className="text-sm text-destructive">Move page to Trash</Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+      </Modal>
+
+      {/* Block Actions Sheet */}
+      <Modal
+        visible={Boolean(actionSheetBlock)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setActionSheetBlockId(null)}
+      >
+        <View className="flex-1 justify-end bg-black/60">
+          <Pressable className="flex-1" onPress={() => setActionSheetBlockId(null)} />
+          {actionSheetBlock && (
+            <View className="max-h-[75%] rounded-t-2xl border-t border-border bg-card p-4 pb-8">
+              <View className="mb-2 flex-row items-center justify-between">
+                <Text className="text-sm font-semibold text-foreground">
+                  Block Actions
+                </Text>
+                <Pressable onPress={() => setActionSheetBlockId(null)}>
+                  <X size={18} color="#9B9B9B" />
+                </Pressable>
+              </View>
+
+              <ScrollView>
+                <View className="flex-row flex-wrap gap-1.5 pb-3">
+                  {SLASH_COMMANDS.filter(
+                    (c) => c.type !== 'page' && c.type !== 'image'
+                  ).map((cmd) => (
+                    <Pressable
+                      key={cmd.type}
+                      onPress={() => {
+                        const next = transformBlockType(
+                          blocks,
+                          actionSheetBlock._id,
+                          cmd.type
+                        );
+                        handleBlocksChange(next, { immediate: true });
+                        setActionSheetBlockId(null);
+                      }}
+                      className="flex-row items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-2 active:bg-accent"
+                    >
+                      {cmd.icon}
+                      <Text className="text-xs text-foreground">{cmd.label}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+
+                <Separator className="my-2" />
+
+                <Pressable
+                  onPress={() => {
+                    const next = indentBlock(blocks, actionSheetBlock._id);
+                    if (next !== blocks) handleBlocksChange(next, { immediate: true });
+                    setActionSheetBlockId(null);
+                  }}
+                  className="flex-row items-center gap-3 rounded-lg px-3 py-2.5 active:bg-accent"
+                >
+                  <Indent size={17} color="#EBEBEB" />
+                  <Text className="text-sm text-foreground">Indent</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    const next = outdentBlock(blocks, actionSheetBlock._id);
+                    if (next !== blocks) handleBlocksChange(next, { immediate: true });
+                    setActionSheetBlockId(null);
+                  }}
+                  className="flex-row items-center gap-3 rounded-lg px-3 py-2.5 active:bg-accent"
+                >
+                  <Outdent size={17} color="#EBEBEB" />
+                  <Text className="text-sm text-foreground">Outdent</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    const next = moveBlockByOffset(blocks, actionSheetBlock._id, 'up');
+                    if (next !== blocks) handleBlocksChange(next, { immediate: true });
+                    setActionSheetBlockId(null);
+                  }}
+                  className="flex-row items-center gap-3 rounded-lg px-3 py-2.5 active:bg-accent"
+                >
+                  <ArrowUp size={17} color="#EBEBEB" />
+                  <Text className="text-sm text-foreground">Move Up</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    const next = moveBlockByOffset(blocks, actionSheetBlock._id, 'down');
+                    if (next !== blocks) handleBlocksChange(next, { immediate: true });
+                    setActionSheetBlockId(null);
+                  }}
+                  className="flex-row items-center gap-3 rounded-lg px-3 py-2.5 active:bg-accent"
+                >
+                  <ArrowDown size={17} color="#EBEBEB" />
+                  <Text className="text-sm text-foreground">Move Down</Text>
+                </Pressable>
+
+                <Separator className="my-2" />
+
+                <Pressable
+                  onPress={() => {
+                    const id = actionSheetBlock._id;
+                    setActionSheetBlockId(null);
+                    handleDeleteBlock(id);
+                  }}
+                  className="flex-row items-center gap-3 rounded-lg px-3 py-2.5 active:bg-destructive/20"
+                >
+                  <Trash2 size={17} color="#E04F4F" />
+                  <Text className="text-sm text-destructive">Delete Block</Text>
+                </Pressable>
+              </ScrollView>
+            </View>
+          )}
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}

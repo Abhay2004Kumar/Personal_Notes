@@ -18,13 +18,23 @@ npm run smoke      # Verifies MongoDB connection + per-user tenant isolation
 npm run dev        # Starts API at http://localhost:4000
 ```
 
-### 2. Frontend (`/frontend`)
+### 2. Web Frontend (`/frontend`)
 ```bash
 cd frontend
 cp .env.example .env.local
 # NEXT_PUBLIC_API_URL=http://localhost:4000
 npm install
 npm run dev        # Starts Next.js at http://localhost:3000
+```
+
+### 3. Android Mobile App (`/mobile` — React Native + NativeWind + shadcn-style UI)
+```bash
+cd mobile
+cp .env.example .env
+# Emulator: EXPO_PUBLIC_API_URL=http://10.0.2.2:4000
+# Physical Android phone: EXPO_PUBLIC_API_URL=http://<YOUR_PC_LAN_IP>:4000
+npm install
+npm run android    # Opens in Android Emulator or Expo Go
 ```
 
 ---

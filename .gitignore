@@ -14,11 +14,13 @@ dist/
 build/
 out/
 .next/
+.expo/
 .turbo/
 .cache/
 .eslintcache
 *.tsbuildinfo
 next-env.d.ts
+expo-env.d.ts
 
 # Local uploaded media
 uploads/
