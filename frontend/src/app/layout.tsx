@@ -4,7 +4,7 @@ import { AuthProvider } from '@/context/AuthContext';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
 export const metadata: Metadata = {
-  title: 'PersonalNotion — Connected Block Workspace',
+  title: 'Personal Notes — Connected Block Workspace',
   description:
     'Clean-room block workspace with nested notes, slash commands, Cloudinary images, and MongoDB persistence.',
 };

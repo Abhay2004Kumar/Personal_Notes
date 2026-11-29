@@ -1,9 +1,10 @@
 {
   "expo": {
-    "name": "PersonalNotion",
+    "name": "Personal Notes",
     "slug": "personal-notion",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/icon.png",
     "scheme": "personalnotion",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#191919",
@@ -11,6 +12,7 @@
     "android": {
       "package": "com.personalnotion.app",
       "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#191919"
       },
       "softwareKeyboardLayoutMode": "resize",
@@ -26,8 +28,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow PersonalNotion to upload images from your photo library.",
-          "cameraPermission": "Allow PersonalNotion to capture photos for your notes."
+          "photosPermission": "Allow Personal Notes to upload images from your photo library.",
+          "cameraPermission": "Allow Personal Notes to capture photos for your notes."
         }
       ],
       "expo-asset",

@@ -78,7 +78,7 @@ export default function SharedNotePage() {
           {error || 'This link may be invalid or sharing was disabled by the owner.'}
         </p>
         <Button asChild className="mt-5" variant="secondary">
-          <Link href="/">Go to PersonalNotion</Link>
+          <Link href="/">Go to Personal Notes</Link>
         </Button>
       </div>
     );
@@ -89,7 +89,7 @@ export default function SharedNotePage() {
       <header className="sticky top-0 z-20 flex h-12 items-center justify-between border-b bg-background/90 px-4 backdrop-blur-sm">
         <Link href="/" className="flex items-center gap-2 text-sm font-medium text-foreground">
           <FileText className="h-4 w-4" />
-          PersonalNotion
+          Personal Notes
         </Link>
 
         <div className="flex items-center gap-3">

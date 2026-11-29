@@ -1,7 +1,7 @@
-import { FileText } from 'lucide-react-native';
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -68,10 +68,11 @@ export function AuthScreen() {
         >
           <Card className="mx-auto w-full max-w-md">
             <CardHeader className="items-center">
-              <View className="mb-2 h-12 w-12 items-center justify-center rounded-xl bg-primary">
-                <FileText size={22} color="#191919" />
-              </View>
-              <CardTitle>PersonalNotion</CardTitle>
+              <Image
+                source={require('../../../assets/icon.png')}
+                className="mb-2 h-16 w-16 rounded-2xl"
+              />
+              <CardTitle>Personal Notes</CardTitle>
               <CardDescription className="text-center">
                 {mode === 'login'
                   ? 'Sign in to access your private cloud workspace'

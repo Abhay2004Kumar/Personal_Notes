@@ -126,7 +126,7 @@ export function SharePageModal({
   const handleNativeShare = async () => {
     if (!settings?.shareToken) return;
     await Share.share({
-      title: pageTitle || 'Shared PersonalNotion Note',
+      title: pageTitle || 'Shared Personal Notes',
       message: `View my note "${pageTitle || 'Untitled'}" (read-only):\n${shareLink}\n\nShare Code: ${settings.shareToken}`,
     });
   };

@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState } from 'react';
-import { FileText, Loader2, Lock, Mail, User } from 'lucide-react';
+import { Loader2, Lock, Mail, User } from 'lucide-react';
+import appIcon from '@/app/icon.png';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useAuth } from '@/context/AuthContext';
@@ -42,10 +43,12 @@ export function AuthScreen() {
     <div className="flex min-h-screen items-center justify-center bg-[#191919] px-4">
       <div className="w-full max-w-md rounded-xl border border-border bg-[#202020] p-8 shadow-2xl">
         <div className="mb-6 flex flex-col items-center text-center">
-          <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-sm">
-            <FileText className="h-5 w-5" />
-          </div>
-          <h1 className="text-xl font-semibold tracking-tight">PersonalNotion</h1>
+          <img
+            src={appIcon.src}
+            alt="Personal Notes"
+            className="mb-3 h-14 w-14 rounded-2xl border border-border shadow-sm"
+          />
+          <h1 className="text-xl font-semibold tracking-tight">Personal Notes</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {mode === 'login'
               ? 'Sign in to access your private cloud workspace'
