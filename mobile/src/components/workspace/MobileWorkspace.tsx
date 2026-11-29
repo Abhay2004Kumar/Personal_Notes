@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  Eye,
   FilePlus2,
   ImagePlus,
   Indent,
@@ -14,6 +15,7 @@ import {
   Outdent,
   Plus,
   RotateCcw,
+  Share2,
   Trash2,
   X,
 } from 'lucide-react-native';
@@ -35,14 +37,16 @@ import { EditorToolbar } from '@/components/editor/EditorToolbar';
 import { BlockRow, type BlockTextInputRef } from '@/components/editor/BlockRow';
 import { HeadingOutlineModal } from '@/components/editor/HeadingOutlineModal';
 import type { UploadedImagePayload } from '@/components/editor/ImageBlockCard';
+import { ReadOnlyBlockList } from '@/components/editor/ReadOnlyBlockList';
 import { SLASH_COMMANDS, SlashMenuModal } from '@/components/editor/SlashMenuModal';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Text } from '@/components/ui/text';
+import { SharePageModal } from '@/components/workspace/SharePageModal';
 import { SidebarDrawer } from '@/components/workspace/SidebarDrawer';
 import { useAuth } from '@/context/AuthContext';
-import { api, resolveMediaUrl, type LocalImageAsset } from '@/lib/api';
+import { api, extractShareToken, resolveMediaUrl, type LocalImageAsset } from '@/lib/api';
 import {
   createBlockItem,
   deleteBlockPromoteChildren,
@@ -61,6 +65,8 @@ import type {
   BlockProperties,
   BlockType,
   PageItem,
+  SharedPageDetailResponse,
+  SharedPageSummary,
   SyncStatus,
 } from '@/types/notion';
 
@@ -75,9 +81,15 @@ const PRESET_ICONS = [
 export function MobileWorkspace() {
   const { user, logout } = useAuth();
   const [pages, setPages] = useState<PageItem[]>([]);
+  const [sharedPages, setSharedPages] = useState<SharedPageSummary[]>([]);
   const [loadingPages, setLoadingPages] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [activePageId, setActivePageId] = useState<string | null>(null);
+  const [activeSharedPageId, setActiveSharedPageId] = useState<string | null>(null);
+  const [sharedDetail, setSharedDetail] = useState<SharedPageDetailResponse | null>(null);
+  const [loadingShared, setLoadingShared] = useState(false);
+  const [sharedError, setSharedError] = useState<string | null>(null);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
   const [blocks, setBlocks] = useState<BlockItem[]>([]);
   const [loadingBlocks, setLoadingBlocks] = useState(false);
 
@@ -245,8 +257,12 @@ export function MobileWorkspace() {
     if (!user) return;
     setLoadingPages(true);
     try {
-      const { pages: fetched } = await api.pages.list({ includeArchived: true });
+      const [{ pages: fetched }, sharedRes] = await Promise.all([
+        api.pages.list({ includeArchived: true }),
+        api.shared.listWithMe().catch(() => ({ pages: [] })),
+      ]);
       setPages(fetched);
+      setSharedPages(sharedRes.pages);
 
       const savedId = await AsyncStorage.getItem(`pn_last_page_${user._id}`);
       const exists = savedId && fetched.some((p) => p._id === savedId);
@@ -307,6 +323,9 @@ export function MobileWorkspace() {
 
   const handleSelectPage = useCallback(
     async (nextPageId: string) => {
+      setActiveSharedPageId(null);
+      setSharedDetail(null);
+      setSharedError(null);
       if (nextPageId === activePageIdRef.current) return;
       await Promise.all([
         flushBlockSync(activePageIdRef.current),
@@ -314,6 +333,56 @@ export function MobileWorkspace() {
       ]);
       setFocusedBlockId(null);
       setActivePageId(nextPageId);
+    },
+    [flushBlockSync, flushPageMetaSync]
+  );
+
+  const handleSelectSharedPage = useCallback(
+    async (sharedPageId: string) => {
+      await Promise.all([
+        flushBlockSync(activePageIdRef.current),
+        flushPageMetaSync(),
+      ]);
+      setActivePageId(null);
+      setActiveSharedPageId(sharedPageId);
+      setFocusedBlockId(null);
+      setSharedError(null);
+      setLoadingShared(true);
+      try {
+        const detail = await api.shared.getPageBlocks(sharedPageId);
+        setSharedDetail(detail);
+      } catch (err) {
+        setSharedDetail(null);
+        setSharedError(err instanceof Error ? err.message : 'Unable to open shared note');
+      } finally {
+        setLoadingShared(false);
+      }
+    },
+    [flushBlockSync, flushPageMetaSync]
+  );
+
+  const handleOpenShareLink = useCallback(
+    async (linkOrToken: string) => {
+      const token = extractShareToken(linkOrToken);
+      if (!token) return;
+      await Promise.all([
+        flushBlockSync(activePageIdRef.current),
+        flushPageMetaSync(),
+      ]);
+      setActivePageId(null);
+      setActiveSharedPageId(token);
+      setFocusedBlockId(null);
+      setSharedError(null);
+      setLoadingShared(true);
+      try {
+        const detail = await api.shared.getByToken(token);
+        setSharedDetail(detail);
+      } catch (err) {
+        setSharedDetail(null);
+        setSharedError(err instanceof Error ? err.message : 'Unable to open shared link');
+      } finally {
+        setLoadingShared(false);
+      }
     },
     [flushBlockSync, flushPageMetaSync]
   );
@@ -679,7 +748,7 @@ export function MobileWorkspace() {
             <Menu size={20} color="#EBEBEB" />
           </Pressable>
 
-          {activePage && (
+          {activePage ? (
             <Pressable
               onPress={() => setDrawerOpen(true)}
               className="flex-1 flex-row items-center gap-1.5"
@@ -689,11 +758,24 @@ export function MobileWorkspace() {
                 {activePage.title || 'Untitled'}
               </Text>
             </Pressable>
-          )}
+          ) : sharedDetail ? (
+            <View className="flex-1 flex-row items-center gap-1.5">
+              <Text className="text-base">{sharedDetail.page.icon || '📄'}</Text>
+              <Text numberOfLines={1} className="flex-1 text-sm font-medium text-foreground">
+                {sharedDetail.page.title || 'Untitled'}
+              </Text>
+            </View>
+          ) : null}
         </View>
 
         <View className="flex-row items-center gap-1.5">
-          {syncStatus === 'saving' && (
+          {activeSharedPageId && (
+            <View className="flex-row items-center gap-1 rounded-full bg-secondary px-2 py-1">
+              <Eye size={12} color="#9B9B9B" />
+              <Text className="text-[10px] text-muted-foreground">View only</Text>
+            </View>
+          )}
+          {!activeSharedPageId && syncStatus === 'saving' && (
             <View className="flex-row items-center gap-1 px-2">
               <ActivityIndicator size="small" color="#FBBF24" />
               <Text className="text-[11px] text-amber-400">Saving</Text>
@@ -718,8 +800,16 @@ export function MobileWorkspace() {
             </Pressable>
           )}
 
-          {activePage && (
+          {activePage ? (
             <>
+              <Pressable
+                onPress={() => setShareModalOpen(true)}
+                accessibilityLabel="Share page"
+                className="h-9 w-9 items-center justify-center rounded-md active:bg-accent"
+              >
+                <Share2 size={18} color="#EBEBEB" />
+              </Pressable>
+
               <Pressable
                 onPress={() => setOutlineOpen(true)}
                 accessibilityLabel="Open heading outline"
@@ -736,7 +826,15 @@ export function MobileWorkspace() {
                 <MoreHorizontal size={18} color="#EBEBEB" />
               </Pressable>
             </>
-          )}
+          ) : sharedDetail ? (
+            <Pressable
+              onPress={() => setOutlineOpen(true)}
+              accessibilityLabel="Open heading outline"
+              className="h-9 w-9 items-center justify-center rounded-md active:bg-accent"
+            >
+              <ListTree size={18} color="#EBEBEB" />
+            </Pressable>
+          ) : null}
         </View>
       </View>
 
@@ -752,6 +850,62 @@ export function MobileWorkspace() {
             <Skeleton className="h-5 w-4/5" />
             <Skeleton className="h-5 w-3/5" />
           </View>
+        ) : activeSharedPageId ? (
+          loadingShared ? (
+            <View className="flex-1 flex-row items-center justify-center gap-2">
+              <ActivityIndicator size="small" color="#EBEBEB" />
+              <Text className="text-xs text-muted-foreground">Loading shared note...</Text>
+            </View>
+          ) : sharedError || !sharedDetail ? (
+            <View className="flex-1 items-center justify-center px-6">
+              <Text className="text-base font-semibold text-foreground">
+                Cannot open shared note
+              </Text>
+              <Text className="mt-1 text-center text-xs text-muted-foreground">
+                {sharedError || 'This link may be invalid or access was revoked.'}
+              </Text>
+              <Button
+                variant="secondary"
+                className="mt-4"
+                onPress={() => {
+                  setActiveSharedPageId(null);
+                  setSharedDetail(null);
+                  const first = activePages[0];
+                  if (first) setActivePageId(first._id);
+                }}
+              >
+                <Text>Back to My Notes</Text>
+              </Button>
+            </View>
+          ) : (
+            <ScrollView ref={scrollViewRef} className="flex-1">
+              {sharedDetail.page.coverUrl && (
+                <Image
+                  source={{ uri: resolveMediaUrl(sharedDetail.page.coverUrl) }}
+                  resizeMode="cover"
+                  className="h-36 w-full bg-card"
+                />
+              )}
+              <View className="px-4 pb-4 pt-6">
+                {sharedDetail.owner && (
+                  <Text className="mb-2 text-xs text-muted-foreground">
+                    View only · Shared by {sharedDetail.owner.name} ({sharedDetail.owner.email})
+                  </Text>
+                )}
+                <View className="flex-row items-start gap-3">
+                  <Text className="text-3xl">{sharedDetail.page.icon || '📄'}</Text>
+                  <Text className="flex-1 text-3xl font-bold text-foreground">
+                    {sharedDetail.page.title || 'Untitled'}
+                  </Text>
+                </View>
+              </View>
+
+              <ReadOnlyBlockList
+                blocks={sharedDetail.blocks}
+                onLayoutBlock={(id, y) => blockYMapRef.current.set(id, y)}
+              />
+            </ScrollView>
+          )
         ) : !activePage ? (
           <View className="flex-1 items-center justify-center px-6">
             <Text className="text-lg font-semibold text-foreground">
@@ -948,12 +1102,18 @@ export function MobileWorkspace() {
         visible={drawerOpen}
         user={user}
         pages={activePages}
+        sharedPages={sharedPages}
         archivedPages={archivedPages}
         activePageId={activePageId}
+        activeSharedPageId={activeSharedPageId}
         loading={loadingPages}
         onClose={() => setDrawerOpen(false)}
         onSelectPage={(id) => void handleSelectPage(id)}
+        onSelectSharedPage={(id) => void handleSelectSharedPage(id)}
+        onOpenShareLink={(link) => void handleOpenShareLink(link)}
         onCreatePage={async (parentId) => {
+          setActiveSharedPageId(null);
+          setSharedDetail(null);
           await handleCreatePage(parentId ?? null);
         }}
         onArchivePage={handleArchivePage}
@@ -962,10 +1122,20 @@ export function MobileWorkspace() {
         onLogout={logout}
       />
 
+      {activePage && (
+        <SharePageModal
+          visible={shareModalOpen}
+          pageId={activePage._id}
+          pageTitle={activePage.title}
+          currentUser={user}
+          onClose={() => setShareModalOpen(false)}
+        />
+      )}
+
       {/* Right-Side Heading Outline Modal */}
       <HeadingOutlineModal
         visible={outlineOpen}
-        blocks={blocks}
+        blocks={sharedDetail ? sharedDetail.blocks : blocks}
         activeBlockId={focusedBlockId}
         onClose={() => setOutlineOpen(false)}
         onJumpToHeading={handleJumpToHeading}

@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import { BLOCK_TYPES } from '../models/Block';
+import { SHARE_MODES } from '../models/Page';
 
 const objectIdSchema = z
   .string()
@@ -101,4 +102,19 @@ export const updateBlockSchema = z
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: 'At least one field must be provided for update',
+  });
+
+export const shareTokenParamSchema = z.object({
+  token: z.string().trim().min(8).max(128),
+});
+
+export const updatePageShareSchema = z
+  .object({
+    shareMode: z.enum(SHARE_MODES).optional(),
+    addRecipient: z.string().trim().min(1).max(320).optional(),
+    removeUserId: objectIdSchema.optional(),
+    regenerateToken: z.boolean().optional(),
+  })
+  .refine((data) => Object.keys(data).length > 0, {
+    message: 'At least one share update field must be provided',
   });

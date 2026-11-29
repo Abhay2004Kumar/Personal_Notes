@@ -1,17 +1,25 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FilePlus2, Loader2 } from 'lucide-react';
+import { Eye, FilePlus2, ListTree, Loader2, PanelLeftOpen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { BlockEditor } from '@/components/editor/BlockEditor';
 import type { UploadedImagePayload } from '@/components/editor/ImageBlock';
+import { ReadOnlyNoteView } from '@/components/editor/ReadOnlyNoteView';
 import { PageHeader } from '@/components/workspace/PageHeader';
+import { ShareDialog } from '@/components/workspace/ShareDialog';
 import { Sidebar } from '@/components/workspace/Sidebar';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
 import { diffDirtyBlockIds, normalizeBlocks } from '@/lib/blockTree';
-import type { BlockItem, PageItem, SyncStatus } from '@/types/notion';
+import type {
+  BlockItem,
+  PageItem,
+  SharedPageDetailResponse,
+  SharedPageSummary,
+  SyncStatus,
+} from '@/types/notion';
 
 const BLOCK_SYNC_DEBOUNCE_MS = 500;
 const PAGE_SYNC_DEBOUNCE_MS = 450;
@@ -19,8 +27,13 @@ const PAGE_SYNC_DEBOUNCE_MS = 450;
 export function WorkspaceShell() {
   const { user, logout } = useAuth();
   const [pages, setPages] = useState<PageItem[]>([]);
+  const [sharedPages, setSharedPages] = useState<SharedPageSummary[]>([]);
   const [loadingPages, setLoadingPages] = useState(true);
   const [activePageId, setActivePageId] = useState<string | null>(null);
+  const [activeSharedPageId, setActiveSharedPageId] = useState<string | null>(null);
+  const [sharedDetail, setSharedDetail] = useState<SharedPageDetailResponse | null>(null);
+  const [loadingSharedDetail, setLoadingSharedDetail] = useState(false);
+  const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [blocks, setBlocks] = useState<BlockItem[]>([]);
   const [loadingBlocks, setLoadingBlocks] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -158,8 +171,12 @@ export function WorkspaceShell() {
     if (!user) return;
     setLoadingPages(true);
     try {
-      const { pages: fetched } = await api.pages.list({ includeArchived: true });
+      const [{ pages: fetched }, sharedRes] = await Promise.all([
+        api.pages.list({ includeArchived: true }),
+        api.shared.listWithMe().catch(() => ({ pages: [] })),
+      ]);
       setPages(fetched);
+      setSharedPages(sharedRes.pages);
 
       const urlPageId =
         typeof window !== 'undefined'
@@ -240,12 +257,35 @@ export function WorkspaceShell() {
 
   const handleSelectPage = useCallback(
     async (nextPageId: string) => {
+      setActiveSharedPageId(null);
+      setSharedDetail(null);
       if (nextPageId === activePageIdRef.current) return;
       await Promise.all([
         flushBlockSync(activePageIdRef.current),
         flushPageMetaSync(),
       ]);
       setActivePageId(nextPageId);
+    },
+    [flushBlockSync, flushPageMetaSync]
+  );
+
+  const handleSelectSharedPage = useCallback(
+    async (sharedPageId: string) => {
+      await Promise.all([
+        flushBlockSync(activePageIdRef.current),
+        flushPageMetaSync(),
+      ]);
+      setActivePageId(null);
+      setActiveSharedPageId(sharedPageId);
+      setLoadingSharedDetail(true);
+      try {
+        const detail = await api.shared.getPageBlocks(sharedPageId);
+        setSharedDetail(detail);
+      } catch {
+        setSharedDetail(null);
+      } finally {
+        setLoadingSharedDetail(false);
+      }
     },
     [flushBlockSync, flushPageMetaSync]
   );
@@ -426,13 +466,18 @@ export function WorkspaceShell() {
       <Sidebar
         user={user}
         pages={activePages}
+        sharedPages={sharedPages}
         archivedPages={archivedPages}
         activePageId={activePageId}
+        activeSharedPageId={activeSharedPageId}
         loading={loadingPages}
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
         onSelectPage={(id) => void handleSelectPage(id)}
+        onSelectSharedPage={(id) => void handleSelectSharedPage(id)}
         onCreatePage={async (parentId) => {
+          setActiveSharedPageId(null);
+          setSharedDetail(null);
           await handleCreatePage(parentId ?? null);
         }}
         onArchivePage={handleArchivePage}
@@ -449,6 +494,52 @@ export function WorkspaceShell() {
             <Skeleton className="h-5 w-4/5" />
             <Skeleton className="h-5 w-3/5" />
           </div>
+        ) : activeSharedPageId ? (
+          <>
+            <header className="sticky top-0 z-20 flex h-12 items-center justify-between border-b bg-background/90 px-4 backdrop-blur-sm">
+              <div className="flex items-center gap-2">
+                {sidebarCollapsed && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => setSidebarCollapsed(false)}
+                    className="h-8 w-8"
+                    aria-label="Expand sidebar"
+                  >
+                    <PanelLeftOpen className="h-4 w-4" />
+                  </Button>
+                )}
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-2.5 py-0.5 text-xs text-muted-foreground">
+                  <Eye className="h-3.5 w-3.5" />
+                  View only
+                </span>
+              </div>
+
+              <Button
+                variant={showOutline ? 'secondary' : 'ghost'}
+                size="icon"
+                onClick={() => setShowOutline((v) => !v)}
+                className="hidden h-8 w-8 xl:inline-flex"
+                aria-label="Toggle heading outline"
+              >
+                <ListTree className="h-4 w-4" />
+              </Button>
+            </header>
+
+            {loadingSharedDetail || !sharedDetail ? (
+              <div className="mx-auto flex w-full max-w-6xl items-center gap-2 px-6 py-8 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Loading shared note...
+              </div>
+            ) : (
+              <ReadOnlyNoteView
+                page={sharedDetail.page}
+                blocks={sharedDetail.blocks}
+                owner={sharedDetail.owner}
+                showOutline={showOutline}
+              />
+            )}
+          </>
         ) : !activePage ? (
           <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
             <h2 className="text-xl font-semibold">No active pages</h2>
@@ -472,6 +563,7 @@ export function WorkspaceShell() {
               lastSavedAt={lastSavedAt}
               onExpandSidebar={() => setSidebarCollapsed(false)}
               onToggleOutline={() => setShowOutline((v) => !v)}
+              onOpenShare={() => setShareDialogOpen(true)}
               onSelectPage={(id) => void handleSelectPage(id)}
               onUpdatePage={handleUpdateActivePage}
               onCreateSubpage={async () => {
@@ -503,6 +595,14 @@ export function WorkspaceShell() {
                 onSelectPage={(id) => void handleSelectPage(id)}
               />
             )}
+
+            <ShareDialog
+              open={shareDialogOpen}
+              onOpenChange={setShareDialogOpen}
+              pageId={activePage._id}
+              pageTitle={activePage.title}
+              currentUser={user}
+            />
           </>
         )}
       </main>

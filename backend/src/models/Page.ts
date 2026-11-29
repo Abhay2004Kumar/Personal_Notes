@@ -1,5 +1,8 @@
 import mongoose, { Document, Schema, Types } from 'mongoose';
 
+export const SHARE_MODES = ['private', 'restricted', 'public'] as const;
+export type ShareMode = (typeof SHARE_MODES)[number];
+
 export interface IPage extends Document {
   _id: Types.ObjectId;
   userId: Types.ObjectId;
@@ -8,6 +11,9 @@ export interface IPage extends Document {
   coverUrl: string | null;
   parentPageId: Types.ObjectId | null;
   isArchived: boolean;
+  shareMode: ShareMode;
+  shareToken: string | null;
+  sharedWith: Types.ObjectId[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -48,6 +54,23 @@ const PageSchema = new Schema<IPage>(
       default: false,
       index: true,
     },
+    shareMode: {
+      type: String,
+      enum: SHARE_MODES,
+      default: 'private',
+      index: true,
+    },
+    shareToken: {
+      type: String,
+      default: null,
+      unique: true,
+      sparse: true,
+    },
+    sharedWith: {
+      type: [{ type: Schema.Types.ObjectId, ref: 'User' }],
+      default: [],
+      index: true,
+    },
   },
   {
     timestamps: true,
@@ -57,5 +80,6 @@ const PageSchema = new Schema<IPage>(
 
 PageSchema.index({ userId: 1, isArchived: 1, updatedAt: -1 });
 PageSchema.index({ userId: 1, parentPageId: 1, isArchived: 1 });
+PageSchema.index({ sharedWith: 1, isArchived: 1, shareMode: 1 });
 
 export const Page = mongoose.model<IPage>('Page', PageSchema);

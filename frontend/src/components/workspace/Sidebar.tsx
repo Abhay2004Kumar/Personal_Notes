@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
+  Copy,
   FilePlus2,
   LogOut,
   MoreHorizontal,
@@ -12,6 +13,7 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -41,17 +43,20 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
-import type { PageItem, UserProfile } from '@/types/notion';
+import type { PageItem, SharedPageSummary, UserProfile } from '@/types/notion';
 
 interface SidebarProps {
   user: UserProfile;
   pages: PageItem[];
+  sharedPages: SharedPageSummary[];
   archivedPages: PageItem[];
   activePageId: string | null;
+  activeSharedPageId: string | null;
   loading: boolean;
   collapsed: boolean;
   onToggleCollapse: () => void;
   onSelectPage: (pageId: string) => void;
+  onSelectSharedPage: (pageId: string) => void;
   onCreatePage: (parentPageId?: string | null) => Promise<void>;
   onArchivePage: (pageId: string) => Promise<void>;
   onRestorePage: (pageId: string) => Promise<void>;
@@ -62,12 +67,15 @@ interface SidebarProps {
 export function Sidebar({
   user,
   pages,
+  sharedPages,
   archivedPages,
   activePageId,
+  activeSharedPageId,
   loading,
   collapsed,
   onToggleCollapse,
   onSelectPage,
+  onSelectSharedPage,
   onCreatePage,
   onArchivePage,
   onRestorePage,
@@ -241,11 +249,20 @@ export function Sidebar({
               </div>
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-56">
+          <DropdownMenuContent align="start" className="w-64">
             <DropdownMenuLabel className="font-normal">
               <div className="truncate font-medium text-foreground">{user.name}</div>
               <div className="truncate text-xs text-muted-foreground">{user.email}</div>
+              <div className="mt-1 truncate font-mono text-[10px] text-muted-foreground">
+                ID: {user._id}
+              </div>
             </DropdownMenuLabel>
+            <DropdownMenuItem
+              onClick={() => void navigator.clipboard?.writeText(user._id)}
+            >
+              <Copy className="h-4 w-4" />
+              Copy User ID
+            </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={onLogout} className="text-destructive focus:text-destructive">
               <LogOut className="h-4 w-4" />
@@ -348,6 +365,40 @@ export function Sidebar({
           </p>
         ) : (
           <div className="space-y-0.5">{renderTree(rootPages, 0)}</div>
+        )}
+
+        {!filteredPages && sharedPages.length > 0 && (
+          <div className="mt-5">
+            <div className="mb-1 flex items-center gap-1.5 px-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+              <Users className="h-3 w-3" />
+              Shared with me
+            </div>
+            <div className="space-y-0.5">
+              {sharedPages.map((sp) => (
+                <button
+                  key={sp._id}
+                  type="button"
+                  onClick={() => onSelectSharedPage(sp._id)}
+                  className={cn(
+                    'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors',
+                    sp._id === activeSharedPageId
+                      ? 'bg-accent font-medium text-foreground'
+                      : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground'
+                  )}
+                >
+                  <span className="shrink-0">{sp.icon || '📄'}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{sp.title || 'Untitled'}</span>
+                    {sp.owner && (
+                      <span className="block truncate text-[10px] text-muted-foreground/75">
+                        by {sp.owner.name} · View only
+                      </span>
+                    )}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
         )}
       </ScrollArea>
 

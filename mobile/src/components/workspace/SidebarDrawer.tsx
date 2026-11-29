@@ -1,11 +1,13 @@
 import {
   ChevronDown,
   ChevronRight,
+  Link2,
   LogOut,
   Plus,
   RotateCcw,
   Search,
   Trash2,
+  Users,
   X,
 } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
@@ -18,17 +20,21 @@ import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Text } from '@/components/ui/text';
 import { cn } from '@/lib/utils';
-import type { PageItem, UserProfile } from '@/types/notion';
+import type { PageItem, SharedPageSummary, UserProfile } from '@/types/notion';
 
 interface SidebarDrawerProps {
   visible: boolean;
   user: UserProfile;
   pages: PageItem[];
+  sharedPages: SharedPageSummary[];
   archivedPages: PageItem[];
   activePageId: string | null;
+  activeSharedPageId: string | null;
   loading: boolean;
   onClose: () => void;
   onSelectPage: (pageId: string) => void;
+  onSelectSharedPage: (pageId: string) => void;
+  onOpenShareLink: (linkOrToken: string) => void;
   onCreatePage: (parentPageId?: string | null) => Promise<void>;
   onArchivePage: (pageId: string) => Promise<void>;
   onRestorePage: (pageId: string) => Promise<void>;
@@ -40,11 +46,15 @@ export function SidebarDrawer({
   visible,
   user,
   pages,
+  sharedPages,
   archivedPages,
   activePageId,
+  activeSharedPageId,
   loading,
   onClose,
   onSelectPage,
+  onSelectSharedPage,
+  onOpenShareLink,
   onCreatePage,
   onArchivePage,
   onRestorePage,
@@ -54,6 +64,8 @@ export function SidebarDrawer({
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [showTrash, setShowTrash] = useState(false);
+  const [showLinkInput, setShowLinkInput] = useState(false);
+  const [linkInput, setLinkInput] = useState('');
 
   const normalizedSearch = searchQuery.trim().toLowerCase();
 
@@ -192,6 +204,9 @@ export function SidebarDrawer({
                 <Text numberOfLines={1} className="text-[11px] text-muted-foreground">
                   {user.email}
                 </Text>
+                <Text selectable numberOfLines={1} className="font-mono text-[10px] text-muted-foreground/80">
+                  ID: {user._id}
+                </Text>
               </View>
             </View>
 
@@ -226,15 +241,52 @@ export function SidebarDrawer({
               )}
             </View>
 
-            <Button
-              variant="outline"
-              size="sm"
-              onPress={() => void onCreatePage(null).then(() => onClose())}
-              className="justify-start bg-background"
-            >
-              <Plus size={15} color="#EBEBEB" />
-              <Text className="text-xs font-medium text-foreground">New Page</Text>
-            </Button>
+            <View className="flex-row gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onPress={() => void onCreatePage(null).then(() => onClose())}
+                className="flex-1 justify-start bg-background"
+              >
+                <Plus size={15} color="#EBEBEB" />
+                <Text className="text-xs font-medium text-foreground">New Page</Text>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onPress={() => setShowLinkInput((v) => !v)}
+                className="bg-background px-2.5"
+              >
+                <Link2 size={14} color="#EBEBEB" />
+                <Text className="text-xs text-foreground">Open Link</Text>
+              </Button>
+            </View>
+
+            {showLinkInput && (
+              <View className="flex-row items-center gap-1.5">
+                <Input
+                  value={linkInput}
+                  onChangeText={setLinkInput}
+                  placeholder="Paste share link or code..."
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  className="h-9 flex-1 bg-background text-xs"
+                />
+                <Button
+                  size="sm"
+                  onPress={() => {
+                    const trimmed = linkInput.trim();
+                    if (!trimmed) return;
+                    onOpenShareLink(trimmed);
+                    setLinkInput('');
+                    setShowLinkInput(false);
+                    onClose();
+                  }}
+                >
+                  <Text>Open</Text>
+                </Button>
+              </View>
+            )}
           </View>
 
           <Separator />
@@ -323,7 +375,45 @@ export function SidebarDrawer({
                 No pages yet. Tap &ldquo;New Page&rdquo; to begin.
               </Text>
             ) : (
-              renderTree(rootPages, 0)
+              <>
+                {renderTree(rootPages, 0)}
+
+                {sharedPages.length > 0 && (
+                  <View className="mt-5">
+                    <View className="mb-1.5 flex-row items-center gap-1.5 px-2">
+                      <Users size={13} color="#9B9B9B" />
+                      <Text className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        Shared with me
+                      </Text>
+                    </View>
+                    {sharedPages.map((sp) => (
+                      <Pressable
+                        key={sp._id}
+                        onPress={() => {
+                          onSelectSharedPage(sp._id);
+                          onClose();
+                        }}
+                        className={cn(
+                          'flex-row items-center gap-2 rounded-lg px-3 py-2',
+                          sp._id === activeSharedPageId ? 'bg-accent' : ''
+                        )}
+                      >
+                        <Text className="text-base">{sp.icon || '📄'}</Text>
+                        <View className="flex-1">
+                          <Text numberOfLines={1} className="text-sm text-foreground">
+                            {sp.title || 'Untitled'}
+                          </Text>
+                          {sp.owner && (
+                            <Text numberOfLines={1} className="text-[10px] text-muted-foreground">
+                              by {sp.owner.name} · View only
+                            </Text>
+                          )}
+                        </View>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+              </>
             )}
           </ScrollView>
 

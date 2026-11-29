@@ -56,6 +56,35 @@ export function requireAuth(req: Request, _res: Response, next: NextFunction): v
   }
 }
 
+export function optionalAuth(req: Request, _res: Response, next: NextFunction): void {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    next();
+    return;
+  }
+
+  const token = authHeader.slice('Bearer '.length).trim();
+  if (!token) {
+    next();
+    return;
+  }
+
+  try {
+    const env = getEnv();
+    const decoded = jwt.verify(token, env.JWT_SECRET) as JwtTokenPayload;
+    if (decoded.sub && decoded.email && Types.ObjectId.isValid(decoded.sub)) {
+      req.user = {
+        userId: new Types.ObjectId(decoded.sub),
+        userIdStr: decoded.sub,
+        email: decoded.email,
+      };
+    }
+  } catch {
+    // Ignore invalid optional tokens; downstream checks decide if auth is required
+  }
+  next();
+}
+
 export function getAuthUser(req: Request): AuthenticatedUser {
   if (!req.user) {
     throw new AppError(401, 'UNAUTHORIZED', 'Authentication required');

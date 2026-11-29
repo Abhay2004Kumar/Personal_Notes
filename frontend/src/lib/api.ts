@@ -1,6 +1,10 @@
 import type {
   BlockItem,
   PageItem,
+  PageShareSettings,
+  SharedPageDetailResponse,
+  SharedPageSummary,
+  ShareMode,
   UploadedImageResponse,
   UserProfile,
 } from '@/types/notion';
@@ -140,6 +144,39 @@ export const api = {
     getBlocks(pageId: string) {
       return requestJson<{ page: PageItem; blocks: BlockItem[] }>(
         `/api/pages/${pageId}/blocks`
+      );
+    },
+    getShare(pageId: string) {
+      return requestJson<PageShareSettings>(`/api/pages/${pageId}/share`);
+    },
+    updateShare(
+      pageId: string,
+      input: {
+        shareMode?: ShareMode;
+        addRecipient?: string;
+        removeUserId?: string;
+        regenerateToken?: boolean;
+      }
+    ) {
+      return requestJson<PageShareSettings>(`/api/pages/${pageId}/share`, {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      });
+    },
+  },
+
+  shared: {
+    listWithMe() {
+      return requestJson<{ pages: SharedPageSummary[] }>('/api/shared-with-me');
+    },
+    getPageBlocks(pageId: string) {
+      return requestJson<SharedPageDetailResponse>(
+        `/api/shared-pages/${pageId}/blocks`
+      );
+    },
+    getByToken(token: string) {
+      return requestJson<SharedPageDetailResponse>(
+        `/api/share/${encodeURIComponent(token)}`
       );
     },
   },

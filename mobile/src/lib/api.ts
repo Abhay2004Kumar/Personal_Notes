@@ -5,12 +5,35 @@ import { Platform } from 'react-native';
 import type {
   BlockItem,
   PageItem,
+  PageShareSettings,
+  SharedPageDetailResponse,
+  SharedPageSummary,
+  ShareMode,
   UploadedImageResponse,
   UserProfile,
 } from '@/types/notion';
 
 export const API_BASE_URL =
   process.env.EXPO_PUBLIC_API_URL?.replace(/\/+$/, '') || 'http://10.0.2.2:4000';
+
+export const WEB_APP_URL =
+  process.env.EXPO_PUBLIC_WEB_URL?.replace(/\/+$/, '') || '';
+
+export function buildShareLink(token: string): string {
+  if (WEB_APP_URL) {
+    return `${WEB_APP_URL}/share/${token}`;
+  }
+  return `personalnotion://share/${token}`;
+}
+
+export function extractShareToken(input: string): string {
+  const trimmed = input.trim();
+  const sharePathMatch = trimmed.match(/\/share\/([A-Za-z0-9_-]+)/);
+  if (sharePathMatch?.[1]) {
+    return sharePathMatch[1];
+  }
+  return trimmed;
+}
 
 const TOKEN_STORAGE_KEY = 'pn_auth_token';
 
@@ -166,6 +189,39 @@ export const api = {
     getBlocks(pageId: string) {
       return requestJson<{ page: PageItem; blocks: BlockItem[] }>(
         `/api/pages/${pageId}/blocks`
+      );
+    },
+    getShare(pageId: string) {
+      return requestJson<PageShareSettings>(`/api/pages/${pageId}/share`);
+    },
+    updateShare(
+      pageId: string,
+      input: {
+        shareMode?: ShareMode;
+        addRecipient?: string;
+        removeUserId?: string;
+        regenerateToken?: boolean;
+      }
+    ) {
+      return requestJson<PageShareSettings>(`/api/pages/${pageId}/share`, {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      });
+    },
+  },
+
+  shared: {
+    listWithMe() {
+      return requestJson<{ pages: SharedPageSummary[] }>('/api/shared-with-me');
+    },
+    getPageBlocks(pageId: string) {
+      return requestJson<SharedPageDetailResponse>(
+        `/api/shared-pages/${pageId}/blocks`
+      );
+    },
+    getByToken(token: string) {
+      return requestJson<SharedPageDetailResponse>(
+        `/api/share/${encodeURIComponent(token)}`
       );
     },
   },

@@ -12,6 +12,7 @@ import {
   MoreHorizontal,
   PanelLeftOpen,
   RotateCcw,
+  Share2,
   Trash2,
   X,
 } from 'lucide-react';
@@ -47,6 +48,7 @@ interface PageHeaderProps {
   lastSavedAt: string | null;
   onExpandSidebar: () => void;
   onToggleOutline: () => void;
+  onOpenShare: () => void;
   onSelectPage: (pageId: string) => void;
   onUpdatePage: (
     updates: Partial<Pick<PageItem, 'title' | 'icon' | 'coverUrl' | 'isArchived'>>
@@ -68,6 +70,7 @@ export function PageHeader({
   lastSavedAt,
   onExpandSidebar,
   onToggleOutline,
+  onOpenShare,
   onSelectPage,
   onUpdatePage,
   onCreateSubpage,
@@ -195,6 +198,16 @@ export function PageHeader({
               </button>
             )}
           </div>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onOpenShare}
+            className="h-7 gap-1.5 px-2.5 text-xs"
+          >
+            <Share2 className="h-3.5 w-3.5" />
+            Share
+          </Button>
 
           <Tooltip>
             <TooltipTrigger asChild>

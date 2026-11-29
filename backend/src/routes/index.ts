@@ -13,18 +13,26 @@ import {
   listPages,
   updatePage,
 } from '../controllers/pageController';
+import {
+  getPageShareSettings,
+  getSharedPageBlocksById,
+  getSharedPageByToken,
+  listSharedWithMe,
+  updatePageShareSettings,
+} from '../controllers/shareController';
 import { uploadImage } from '../controllers/uploadController';
-import { requireAuth } from '../middleware/authMiddleware';
+import { optionalAuth, requireAuth } from '../middleware/authMiddleware';
 import { createImageUploadMiddleware } from '../middleware/uploadMiddleware';
 
 export function createApiRouter(): Router {
   const router = Router();
   const imageUpload = createImageUploadMiddleware();
 
-  // Public routes
+  // Public & optional-auth routes
   router.get('/health', getHealth);
   router.post('/auth/register', register);
   router.post('/auth/login', login);
+  router.get('/share/:token', optionalAuth, getSharedPageByToken);
 
   // Authenticated workspace routes (strictly scoped by req.user.userId)
   router.use(requireAuth);
@@ -36,6 +44,11 @@ export function createApiRouter(): Router {
   router.patch('/pages/:id', updatePage);
   router.delete('/pages/:id', deletePage);
   router.get('/pages/:id/blocks', getPageBlocks);
+  router.get('/pages/:id/share', getPageShareSettings);
+  router.patch('/pages/:id/share', updatePageShareSettings);
+
+  router.get('/shared-with-me', listSharedWithMe);
+  router.get('/shared-pages/:id/blocks', getSharedPageBlocksById);
 
   router.post('/blocks/batch', batchSyncBlocks);
   router.patch('/blocks/:id', updateBlock);

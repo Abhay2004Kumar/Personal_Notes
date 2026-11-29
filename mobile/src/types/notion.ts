@@ -15,11 +15,25 @@ export const BLOCK_TYPES = [
 
 export type BlockType = (typeof BLOCK_TYPES)[number];
 
+export type ShareMode = 'private' | 'restricted' | 'public';
+
 export interface UserProfile {
   _id: string;
   email: string;
   name: string;
   createdAt?: string;
+}
+
+export interface ShareRecipient {
+  _id: string;
+  email: string;
+  name: string;
+}
+
+export interface PageShareSettings {
+  shareMode: ShareMode;
+  shareToken: string | null;
+  sharedWith: ShareRecipient[];
 }
 
 export interface PageItem {
@@ -30,8 +44,29 @@ export interface PageItem {
   coverUrl: string | null;
   parentPageId: string | null;
   isArchived: boolean;
+  shareMode?: ShareMode;
+  shareToken?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface SharedPageSummary {
+  _id: string;
+  title: string;
+  icon: string | null;
+  coverUrl: string | null;
+  shareMode: ShareMode;
+  shareToken: string | null;
+  updatedAt: string;
+  createdAt: string;
+  owner: ShareRecipient | null;
+}
+
+export interface SharedPageDetailResponse {
+  page: Omit<PageItem, 'userId' | 'parentPageId' | 'isArchived'>;
+  blocks: BlockItem[];
+  owner: ShareRecipient | null;
+  permission: 'owner' | 'view';
 }
 
 export interface BlockProperties {
