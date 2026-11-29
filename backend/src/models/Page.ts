@@ -12,7 +12,7 @@ export interface IPage extends Document {
   parentPageId: Types.ObjectId | null;
   isArchived: boolean;
   shareMode: ShareMode;
-  shareToken: string | null;
+  shareToken?: string | null;
   sharedWith: Types.ObjectId[];
   createdAt: Date;
   updatedAt: Date;
@@ -62,9 +62,7 @@ const PageSchema = new Schema<IPage>(
     },
     shareToken: {
       type: String,
-      default: null,
-      unique: true,
-      sparse: true,
+      default: undefined,
     },
     sharedWith: {
       type: [{ type: Schema.Types.ObjectId, ref: 'User' }],
@@ -81,5 +79,12 @@ const PageSchema = new Schema<IPage>(
 PageSchema.index({ userId: 1, isArchived: 1, updatedAt: -1 });
 PageSchema.index({ userId: 1, parentPageId: 1, isArchived: 1 });
 PageSchema.index({ sharedWith: 1, isArchived: 1, shareMode: 1 });
+PageSchema.index(
+  { shareToken: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { shareToken: { $type: 'string' } },
+  }
+);
 
 export const Page = mongoose.model<IPage>('Page', PageSchema);
