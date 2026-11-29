@@ -52,7 +52,7 @@ export function AuthScreen() {
           <p className="mt-1 text-sm text-muted-foreground">
             {mode === 'login'
               ? 'Sign in to access your private cloud workspace'
-              : 'Create an isolated account with MongoDB & Cloudinary sync'}
+              : 'Create New Account'}
           </p>
         </div>
 

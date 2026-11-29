@@ -76,7 +76,7 @@ export function AuthScreen() {
               <CardDescription className="text-center">
                 {mode === 'login'
                   ? 'Sign in to access your private cloud workspace'
-                  : 'Create an isolated account synced with MongoDB & Cloudinary'}
+                  : 'Create a new account'}
               </CardDescription>
             </CardHeader>
 
