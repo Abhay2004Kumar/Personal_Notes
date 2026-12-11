@@ -1,12 +1,14 @@
 import { Check, FileText } from 'lucide-react-native';
-import React from 'react';
-import { Image, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { View } from 'react-native';
 import { Separator } from '@/components/ui/separator';
 import { Text } from '@/components/ui/text';
 import { resolveMediaUrl } from '@/lib/api';
 import { flattenBlocksWithDepth } from '@/lib/blockTree';
 import { cn } from '@/lib/utils';
 import type { BlockItem } from '@/types/notion';
+import { BlockImagePreview } from './BlockImagePreview';
+import { ImageViewerModal, type GalleryImageItem } from './ImageViewerModal';
 
 interface ReadOnlyBlockListProps {
   blocks: BlockItem[];
@@ -17,7 +19,34 @@ export function ReadOnlyBlockList({
   blocks,
   onLayoutBlock,
 }: ReadOnlyBlockListProps) {
-  const flattened = flattenBlocksWithDepth(blocks);
+  const flattened = useMemo(() => flattenBlocksWithDepth(blocks), [blocks]);
+  const [viewerState, setViewerState] = useState<{
+    blockId: string;
+    aspectRatio: number | null;
+  } | null>(null);
+
+  const galleryImages = useMemo<GalleryImageItem[]>(() => {
+    const items: GalleryImageItem[] = [];
+    for (const { block } of flattened) {
+      if (block.type === 'image' && block.properties.url) {
+        items.push({
+          id: block._id,
+          uri: resolveMediaUrl(block.properties.url),
+          caption: block.properties.caption,
+          alt: block.properties.alt,
+          aspectRatio:
+            viewerState?.blockId === block._id ? viewerState.aspectRatio : undefined,
+        });
+      }
+    }
+    return items;
+  }, [flattened, viewerState]);
+
+  const initialViewerIndex = useMemo(() => {
+    if (!viewerState) return 0;
+    const idx = galleryImages.findIndex((img) => img.id === viewerState.blockId);
+    return idx >= 0 ? idx : 0;
+  }, [galleryImages, viewerState]);
 
   return (
     <View className="gap-1 px-4 pb-16">
@@ -123,17 +152,19 @@ export function ReadOnlyBlockList({
               if (!block.properties.url) return null;
               const widthPercent =
                 typeof block.properties.width === 'number'
-                  ? Math.min(100, Math.max(50, block.properties.width))
+                  ? Math.min(100, Math.max(25, block.properties.width))
                   : 100;
               return (
                 <View className="my-2 items-center rounded-xl border border-border bg-card p-2.5">
-                  <View style={{ width: `${widthPercent}%` }}>
-                    <Image
-                      source={{ uri: resolveMediaUrl(block.properties.url) }}
-                      resizeMode="cover"
-                      className="h-56 w-full rounded-lg bg-secondary"
-                    />
-                  </View>
+                  <BlockImagePreview
+                    uri={resolveMediaUrl(block.properties.url)}
+                    widthPercent={widthPercent}
+                    caption={block.properties.caption}
+                    alt={block.properties.alt}
+                    onOpen={(aspectRatio) =>
+                      setViewerState({ blockId: block._id, aspectRatio })
+                    }
+                  />
                   {block.properties.caption ? (
                     <Text className="mt-1.5 text-center text-xs text-muted-foreground">
                       {block.properties.caption}
@@ -175,6 +206,13 @@ export function ReadOnlyBlockList({
           </View>
         );
       })}
+
+      <ImageViewerModal
+        visible={Boolean(viewerState && galleryImages.length > 0)}
+        images={galleryImages}
+        initialIndex={initialViewerIndex}
+        onClose={() => setViewerState(null)}
+      />
     </View>
   );
 }

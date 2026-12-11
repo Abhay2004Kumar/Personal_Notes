@@ -1,12 +1,13 @@
 import * as ImagePicker from 'expo-image-picker';
 import { Camera, ImagePlus, Link2, RefreshCw, Trash2 } from 'lucide-react-native';
 import React, { useState } from 'react';
-import { ActivityIndicator, Image, Pressable, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, TextInput, View } from 'react-native';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
 import { resolveMediaUrl, type LocalImageAsset } from '@/lib/api';
 import type { BlockItem, BlockProperties } from '@/types/notion';
+import { BlockImagePreview } from './BlockImagePreview';
 
 export interface UploadedImagePayload {
   url: string;
@@ -18,6 +19,7 @@ interface ImageBlockCardProps {
   onUploadAsset: (asset: LocalImageAsset) => Promise<UploadedImagePayload>;
   onUpdateProperties: (updates: Partial<BlockProperties>, immediate?: boolean) => void;
   onDelete: () => void;
+  onOpenImage?: (aspectRatio: number | null) => void;
 }
 
 export function ImageBlockCard({
@@ -25,6 +27,7 @@ export function ImageBlockCard({
   onUploadAsset,
   onUpdateProperties,
   onDelete,
+  onOpenImage,
 }: ImageBlockCardProps) {
   const [uploading, setUploading] = useState(false);
   const [showUrlInput, setShowUrlInput] = useState(false);
@@ -89,7 +92,7 @@ export function ImageBlockCard({
 
   const widthPercent =
     typeof block.properties.width === 'number'
-      ? Math.min(100, Math.max(50, block.properties.width))
+      ? Math.min(100, Math.max(25, block.properties.width))
       : 100;
 
   if (!block.properties.url) {
@@ -167,13 +170,13 @@ export function ImageBlockCard({
 
   return (
     <View className="my-2 items-center rounded-xl border border-border bg-card p-2.5">
-      <View style={{ width: `${widthPercent}%` }}>
-        <Image
-          source={{ uri: resolveMediaUrl(block.properties.url) }}
-          resizeMode="cover"
-          className="h-56 w-full rounded-lg bg-secondary"
-        />
-      </View>
+      <BlockImagePreview
+        uri={resolveMediaUrl(block.properties.url)}
+        widthPercent={widthPercent}
+        caption={block.properties.caption}
+        alt={block.properties.alt}
+        onOpen={onOpenImage}
+      />
 
       <View className="mt-2.5 w-full flex-row items-center justify-between gap-2">
         <View className="flex-row items-center gap-1">

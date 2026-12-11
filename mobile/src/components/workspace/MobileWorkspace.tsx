@@ -37,6 +37,10 @@ import { EditorToolbar } from '@/components/editor/EditorToolbar';
 import { BlockRow, type BlockTextInputRef } from '@/components/editor/BlockRow';
 import { HeadingOutlineModal } from '@/components/editor/HeadingOutlineModal';
 import type { UploadedImagePayload } from '@/components/editor/ImageBlockCard';
+import {
+  ImageViewerModal,
+  type GalleryImageItem,
+} from '@/components/editor/ImageViewerModal';
 import { ReadOnlyBlockList } from '@/components/editor/ReadOnlyBlockList';
 import { SLASH_COMMANDS, SlashMenuModal } from '@/components/editor/SlashMenuModal';
 import { Button } from '@/components/ui/button';
@@ -101,6 +105,10 @@ export function MobileWorkspace() {
   const [slashInitialQuery, setSlashInitialQuery] = useState('');
   const [actionSheetBlockId, setActionSheetBlockId] = useState<string | null>(null);
   const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
+  const [imageViewerState, setImageViewerState] = useState<{
+    blockId: string;
+    aspectRatio: number | null;
+  } | null>(null);
 
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -137,6 +145,31 @@ export function MobileWorkspace() {
   }, [pages, activePage]);
 
   const flattenedBlocks = useMemo(() => flattenBlocksWithDepth(blocks), [blocks]);
+
+  const galleryImages = useMemo<GalleryImageItem[]>(() => {
+    const items: GalleryImageItem[] = [];
+    for (const { block } of flattenedBlocks) {
+      if (block.type === 'image' && block.properties.url) {
+        items.push({
+          id: block._id,
+          uri: resolveMediaUrl(block.properties.url),
+          caption: block.properties.caption,
+          alt: block.properties.alt,
+          aspectRatio:
+            imageViewerState?.blockId === block._id
+              ? imageViewerState.aspectRatio
+              : undefined,
+        });
+      }
+    }
+    return items;
+  }, [flattenedBlocks, imageViewerState]);
+
+  const initialViewerIndex = useMemo(() => {
+    if (!imageViewerState) return 0;
+    const idx = galleryImages.findIndex((img) => img.id === imageViewerState.blockId);
+    return idx >= 0 ? idx : 0;
+  }, [galleryImages, imageViewerState]);
 
   const registerInputRef = useCallback((blockId: string, ref: BlockTextInputRef | null) => {
     if (ref) {
@@ -1041,6 +1074,9 @@ export function MobileWorkspace() {
                       onDeleteBlock={handleDeleteBlock}
                       onOpenBlockActions={(id) => setActionSheetBlockId(id)}
                       onSelectPage={(id) => void handleSelectPage(id)}
+                      onOpenImage={(id, aspectRatio) =>
+                        setImageViewerState({ blockId: id, aspectRatio })
+                      }
                     />
                   ))}
 
@@ -1157,6 +1193,7 @@ export function MobileWorkspace() {
         visible={iconPickerOpen}
         transparent
         animationType="fade"
+        supportedOrientations={['portrait', 'portrait-upside-down', 'landscape', 'landscape-left', 'landscape-right']}
         onRequestClose={() => setIconPickerOpen(false)}
       >
         <View className="flex-1 items-center justify-center bg-black/65 px-6">
@@ -1190,6 +1227,7 @@ export function MobileWorkspace() {
         visible={pageActionsOpen}
         transparent
         animationType="slide"
+        supportedOrientations={['portrait', 'portrait-upside-down', 'landscape', 'landscape-left', 'landscape-right']}
         onRequestClose={() => setPageActionsOpen(false)}
       >
         <View className="flex-1 justify-end bg-black/60">
@@ -1253,6 +1291,7 @@ export function MobileWorkspace() {
         visible={Boolean(actionSheetBlock)}
         transparent
         animationType="slide"
+        supportedOrientations={['portrait', 'portrait-upside-down', 'landscape', 'landscape-left', 'landscape-right']}
         onRequestClose={() => setActionSheetBlockId(null)}
       >
         <View className="flex-1 justify-end bg-black/60">
@@ -1357,6 +1396,13 @@ export function MobileWorkspace() {
           )}
         </View>
       </Modal>
+
+      <ImageViewerModal
+        visible={Boolean(imageViewerState && galleryImages.length > 0)}
+        images={galleryImages}
+        initialIndex={initialViewerIndex}
+        onClose={() => setImageViewerState(null)}
+      />
     </SafeAreaView>
   );
 }

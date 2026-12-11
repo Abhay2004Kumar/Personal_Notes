@@ -148,6 +148,7 @@ export function SlashMenuModal({
       visible={visible}
       transparent
       animationType="slide"
+      supportedOrientations={['portrait', 'portrait-upside-down', 'landscape', 'landscape-left', 'landscape-right']}
       onRequestClose={() => {
         setFilterQuery('');
         onClose();

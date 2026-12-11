@@ -36,6 +36,7 @@ interface BlockRowProps {
   onDeleteBlock: (blockId: string) => void;
   onOpenBlockActions: (blockId: string) => void;
   onSelectPage: (pageId: string) => void;
+  onOpenImage?: (blockId: string, aspectRatio: number | null) => void;
 }
 
 export function BlockRow({
@@ -55,6 +56,7 @@ export function BlockRow({
   onDeleteBlock,
   onOpenBlockActions,
   onSelectPage,
+  onOpenImage,
 }: BlockRowProps) {
   const [copiedCode, setCopiedCode] = useState(false);
 
@@ -147,6 +149,9 @@ export function BlockRow({
               onUpdateProperties(block._id, updates, immediate)
             }
             onDelete={() => onDeleteBlock(block._id)}
+            onOpenImage={
+              onOpenImage ? (aspectRatio) => onOpenImage(block._id, aspectRatio) : undefined
+            }
           />
         </View>
       );
