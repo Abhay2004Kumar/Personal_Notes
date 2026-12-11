@@ -1,0 +1,26 @@
+[project]
+name = "backend-drf"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Abhay2004Kumar", email = "abs220502@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "cloudinary>=1.47.0",
+    "dj-database-url>=3.1.2",
+    "django>=6.1.4",
+    "django-cors-headers>=4.9.0",
+    "djangorestframework>=3.18.3",
+    "psycopg[binary]>=3.3.9",
+    "pyjwt>=2.15.1",
+    "python-dotenv>=1.2.4",
+]
+
+[project.scripts]
+backend-drf = "backend_drf:main"
+
+[build-system]
+requires = ["uv_build>=0.12.4,<0.13.0"]
+build-backend = "uv_build"

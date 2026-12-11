@@ -185,6 +185,7 @@ export function SidebarDrawer({
       visible={visible}
       transparent
       animationType="fade"
+      supportedOrientations={['portrait', 'portrait-upside-down', 'landscape', 'landscape-left', 'landscape-right']}
       onRequestClose={onClose}
     >
       <View className="flex-1 flex-row bg-black/60">

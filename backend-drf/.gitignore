@@ -1,0 +1,19 @@
+# Python virtual environment
+.venv/
+venv/
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Local SQLite fallback (if ever used)
+db.sqlite3
+
+# Local uploads
+uploads/
