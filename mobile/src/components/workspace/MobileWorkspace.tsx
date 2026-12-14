@@ -19,9 +19,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react-native';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  FlatList,
   Image,
   KeyboardAvoidingView,
   Modal,
@@ -31,6 +32,7 @@ import {
   ScrollView,
   TextInput,
   View,
+  type ListRenderItemInfo,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { EditorToolbar } from '@/components/editor/EditorToolbar';
@@ -41,7 +43,10 @@ import {
   ImageViewerModal,
   type GalleryImageItem,
 } from '@/components/editor/ImageViewerModal';
-import { ReadOnlyBlockList } from '@/components/editor/ReadOnlyBlockList';
+import {
+  ReadOnlyBlockList,
+  type ReadOnlyBlockListHandle,
+} from '@/components/editor/ReadOnlyBlockList';
 import { SLASH_COMMANDS, SlashMenuModal } from '@/components/editor/SlashMenuModal';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
@@ -63,6 +68,7 @@ import {
   normalizeBlocks,
   outdentBlock,
   transformBlockType,
+  type FlattenedBlockEntry,
 } from '@/lib/blockTree';
 import type {
   BlockItem,
@@ -81,6 +87,85 @@ const PRESET_ICONS = [
   '📄', '📝', '🚀', '💡', '📚', '✅', '🧠', '🎯',
   '🗂️', '🛠️', '🧪', '🎨', '📌', '⚡', '🌱', '🔒',
 ];
+
+interface EditablePageHeaderProps {
+  page: PageItem;
+  childPages: PageItem[];
+  onRemoveCover: () => void;
+  onOpenIconPicker: () => void;
+  onTitleChange: (title: string) => void;
+  onSelectPage: (pageId: string) => void;
+}
+
+const EditablePageHeader = memo(function EditablePageHeader({
+  page,
+  childPages,
+  onRemoveCover,
+  onOpenIconPicker,
+  onTitleChange,
+  onSelectPage,
+}: EditablePageHeaderProps) {
+  return (
+    <View className="-mx-3">
+      {page.coverUrl && (
+        <View className="relative h-36 w-full border-b border-border bg-card">
+          <Image
+            source={{ uri: resolveMediaUrl(page.coverUrl) }}
+            resizeMode="cover"
+            className="h-full w-full"
+          />
+          <Pressable
+            onPress={onRemoveCover}
+            className="absolute right-3 top-3 rounded-md bg-black/70 px-2.5 py-1"
+          >
+            <Text className="text-xs text-white">Remove cover</Text>
+          </Pressable>
+        </View>
+      )}
+
+      <View className="px-4 pb-3 pt-6">
+        <View className="flex-row items-start gap-3">
+          <Pressable
+            onPress={onOpenIconPicker}
+            className="h-12 w-12 items-center justify-center rounded-lg bg-card"
+          >
+            <Text className="text-3xl">{page.icon || '📄'}</Text>
+          </Pressable>
+
+          <TextInput
+            value={page.title}
+            onChangeText={onTitleChange}
+            placeholder="Untitled"
+            placeholderTextColor="#5C5C5C"
+            multiline
+            scrollEnabled={false}
+            className="flex-1 pt-1 text-3xl font-bold text-foreground"
+          />
+        </View>
+
+        {childPages.length > 0 && (
+          <View className="mt-3 flex-row flex-wrap gap-2">
+            {childPages.map((child) => (
+              <Pressable
+                key={child._id}
+                onPress={() => onSelectPage(child._id)}
+                className="flex-row items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 active:bg-accent"
+              >
+                <Text className="text-xs">{child.icon || '📄'}</Text>
+                <Text
+                  numberOfLines={1}
+                  className="max-w-[150px] text-xs font-medium text-foreground"
+                >
+                  {child.title || 'Untitled'}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
+      </View>
+    </View>
+  );
+});
 
 export function MobileWorkspace() {
   const { user, logout } = useAuth();
@@ -113,10 +198,11 @@ export function MobileWorkspace() {
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
   const [syncError, setSyncError] = useState<string | null>(null);
 
-  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+  const editorFlatListRef = useRef<FlatList<FlattenedBlockEntry> | null>(null);
+  const readOnlyListRef = useRef<ReadOnlyBlockListHandle | null>(null);
   const inputRefs = useRef<Map<string, BlockTextInputRef>>(new Map());
-  const blockYMapRef = useRef<Map<string, number>>(new Map());
   const pendingFocusIdRef = useRef<string | null>(null);
+  const flattenedBlocksRef = useRef<FlattenedBlockEntry[]>([]);
 
   const activePageIdRef = useRef<string | null>(null);
   const blocksRef = useRef<BlockItem[]>([]);
@@ -144,7 +230,13 @@ export function MobileWorkspace() {
     return pages.filter((p) => p.parentPageId === activePage._id && !p.isArchived);
   }, [pages, activePage]);
 
+  const pageById = useMemo(
+    () => new Map(pages.map((p) => [p._id, p])),
+    [pages]
+  );
+
   const flattenedBlocks = useMemo(() => flattenBlocksWithDepth(blocks), [blocks]);
+  flattenedBlocksRef.current = flattenedBlocks;
 
   const galleryImages = useMemo<GalleryImageItem[]>(() => {
     const items: GalleryImageItem[] = [];
@@ -323,7 +415,6 @@ export function MobileWorkspace() {
       blocksRef.current = normalized;
       dirtyBlockIdsRef.current.clear();
       deletedBlockIdsRef.current.clear();
-      blockYMapRef.current.clear();
       setBlocks(normalized);
       setPages((prev) => prev.map((p) => (p._id === page._id ? page : p)));
       setSyncStatus('saved');
@@ -581,9 +672,36 @@ export function MobileWorkspace() {
     handleUpdateActivePage({ coverUrl: uploaded.url });
   }, [handleUpdateActivePage, handleUploadImageAsset]);
 
+  const handleUpdateBlockProperties = useCallback(
+    (
+      blockId: string,
+      updates: Partial<BlockProperties>,
+      immediate?: boolean
+    ) => {
+      const next = blocksRef.current.map((b) =>
+        b._id === blockId
+          ? { ...b, properties: { ...b.properties, ...updates } }
+          : b
+      );
+      handleBlocksChange(next, { immediate });
+    },
+    [handleBlocksChange]
+  );
+
+  const handleOpenBlockActions = useCallback((blockId: string) => {
+    setActionSheetBlockId(blockId);
+  }, []);
+
+  const handleOpenImageViewer = useCallback(
+    (blockId: string, aspectRatio: number | null) => {
+      setImageViewerState({ blockId, aspectRatio });
+    },
+    []
+  );
+
   const handleTextChange = useCallback(
     (blockId: string, nextText: string) => {
-      const next = blocks.map((b) =>
+      const next = blocksRef.current.map((b) =>
         b._id === blockId
           ? { ...b, properties: { ...b.properties, text: nextText } }
           : b
@@ -597,13 +715,15 @@ export function MobileWorkspace() {
         setSlashInitialQuery(nextText.slice(1));
       }
     },
-    [blocks, handleBlocksChange]
+    [handleBlocksChange]
   );
 
   const handleEnterKey = useCallback(
     (blockId: string) => {
-      if (!activePageId) return;
-      const current = blocks.find((b) => b._id === blockId);
+      const pageId = activePageIdRef.current;
+      if (!pageId) return;
+      const currentBlocks = blocksRef.current;
+      const current = currentBlocks.find((b) => b._id === blockId);
       if (!current) return;
 
       const isList =
@@ -612,34 +732,37 @@ export function MobileWorkspace() {
         current.type === 'to_do';
 
       if (isList && (current.properties.text ?? '').trim() === '') {
-        const next = transformBlockType(blocks, blockId, 'paragraph');
+        const next = transformBlockType(currentBlocks, blockId, 'paragraph');
         handleBlocksChange(next, { immediate: true });
         focusBlock(blockId);
         return;
       }
 
       const nextType: BlockType = isList ? current.type : 'paragraph';
-      const newBlock = createBlockItem(activePageId, {
+      const newBlock = createBlockItem(pageId, {
         type: nextType,
         properties: nextType === 'to_do' ? { text: '', checked: false } : { text: '' },
       });
-      const next = insertSiblingAfter(blocks, blockId, newBlock);
+      const next = insertSiblingAfter(currentBlocks, blockId, newBlock);
       handleBlocksChange(next, { immediate: true });
       focusBlock(newBlock._id);
     },
-    [activePageId, blocks, focusBlock, handleBlocksChange]
+    [focusBlock, handleBlocksChange]
   );
 
   const handleDeleteBlock = useCallback(
     (blockId: string) => {
-      if (!activePageId) return;
-      const idx = flattenedBlocks.findIndex((entry) => entry.block._id === blockId);
-      const prevId = idx > 0 ? flattenedBlocks[idx - 1]?.block._id : null;
+      const pageId = activePageIdRef.current;
+      if (!pageId) return;
+      const currentBlocks = blocksRef.current;
+      const flattened = flattenedBlocksRef.current;
+      const idx = flattened.findIndex((entry) => entry.block._id === blockId);
+      const prevId = idx > 0 ? flattened[idx - 1]?.block._id : null;
 
-      if (blocks.length <= 1) {
+      if (currentBlocks.length <= 1) {
         const replacementId = generateBlockId();
         const reset = [
-          createBlockItem(activePageId, {
+          createBlockItem(pageId, {
             _id: replacementId,
             type: 'paragraph',
             properties: { text: '' },
@@ -650,27 +773,31 @@ export function MobileWorkspace() {
         return;
       }
 
-      const { nextBlocks, deletedIds } = deleteBlockPromoteChildren(blocks, blockId);
+      const { nextBlocks, deletedIds } = deleteBlockPromoteChildren(
+        currentBlocks,
+        blockId
+      );
       handleBlocksChange(nextBlocks, { immediate: true, deletedIds });
       if (prevId) focusBlock(prevId);
     },
-    [activePageId, blocks, flattenedBlocks, focusBlock, handleBlocksChange]
+    [focusBlock, handleBlocksChange]
   );
 
   const handleBackspaceEmpty = useCallback(
     (blockId: string) => {
-      const target = blocks.find((b) => b._id === blockId);
+      const currentBlocks = blocksRef.current;
+      const target = currentBlocks.find((b) => b._id === blockId);
       if (!target) return;
 
       if (target.type !== 'paragraph' && target.type !== 'divider') {
-        const converted = transformBlockType(blocks, blockId, 'paragraph');
+        const converted = transformBlockType(currentBlocks, blockId, 'paragraph');
         handleBlocksChange(converted, { immediate: true });
         focusBlock(blockId);
         return;
       }
 
       if (target.parentId) {
-        const outdented = outdentBlock(blocks, blockId);
+        const outdented = outdentBlock(currentBlocks, blockId);
         handleBlocksChange(outdented, { immediate: true });
         focusBlock(blockId);
         return;
@@ -678,17 +805,19 @@ export function MobileWorkspace() {
 
       handleDeleteBlock(blockId);
     },
-    [blocks, focusBlock, handleBlocksChange, handleDeleteBlock]
+    [focusBlock, handleBlocksChange, handleDeleteBlock]
   );
 
   const handleSlashSelect = useCallback(
     async (chosenType: BlockType) => {
       const blockId = slashModalBlockId;
+      const pageId = activePageIdRef.current;
       setSlashModalBlockId(null);
       setSlashInitialQuery('');
-      if (!blockId || !activePageId) return;
+      if (!blockId || !pageId) return;
 
-      const target = blocks.find((b) => b._id === blockId);
+      const currentBlocks = blocksRef.current;
+      const target = currentBlocks.find((b) => b._id === blockId);
       if (!target) return;
 
       const cleanedText = (target.properties.text ?? '')
@@ -699,10 +828,10 @@ export function MobileWorkspace() {
         const { page: subpage } = await api.pages.create({
           title: 'Untitled Sub-page',
           icon: '📄',
-          parentPageId: activePageId,
+          parentPageId: pageId,
         });
         setPages((prev) => [subpage, ...prev]);
-        const next = transformBlockType(blocks, blockId, 'page', {
+        const next = transformBlockType(blocksRef.current, blockId, 'page', {
           text: subpage.title,
           targetPageId: subpage._id,
         });
@@ -710,7 +839,7 @@ export function MobileWorkspace() {
         return;
       }
 
-      const next = transformBlockType(blocks, blockId, chosenType, {
+      const next = transformBlockType(currentBlocks, blockId, chosenType, {
         text: chosenType === 'divider' || chosenType === 'image' ? '' : cleanedText,
       });
       handleBlocksChange(next, { immediate: true });
@@ -719,48 +848,152 @@ export function MobileWorkspace() {
         focusBlock(blockId);
       }
     },
-    [activePageId, blocks, focusBlock, handleBlocksChange, slashModalBlockId]
+    [focusBlock, handleBlocksChange, slashModalBlockId]
   );
 
   const handleInsertImageBlockFromToolbar = useCallback(() => {
-    if (!activePageId) return;
+    const pageId = activePageIdRef.current;
+    if (!pageId) return;
+    const flattened = flattenedBlocksRef.current;
     const anchorId =
-      focusedBlockId ?? flattenedBlocks[flattenedBlocks.length - 1]?.block._id ?? null;
-    const imgBlock = createBlockItem(activePageId, {
+      focusedBlockId ?? flattened[flattened.length - 1]?.block._id ?? null;
+    const imgBlock = createBlockItem(pageId, {
       type: 'image',
       properties: { width: 100 },
     });
-    const next = insertSiblingAfter(blocks, anchorId, imgBlock);
+    const next = insertSiblingAfter(blocksRef.current, anchorId, imgBlock);
     handleBlocksChange(next, { immediate: true });
     setFocusedBlockId(imgBlock._id);
-  }, [activePageId, blocks, flattenedBlocks, focusedBlockId, handleBlocksChange]);
+  }, [focusedBlockId, handleBlocksChange]);
 
   const handleAddSiblingFromToolbar = useCallback(() => {
-    if (!activePageId) return;
+    const pageId = activePageIdRef.current;
+    if (!pageId) return;
+    const flattened = flattenedBlocksRef.current;
     const anchorId =
-      focusedBlockId ?? flattenedBlocks[flattenedBlocks.length - 1]?.block._id ?? null;
-    const newBlk = createBlockItem(activePageId, {
+      focusedBlockId ?? flattened[flattened.length - 1]?.block._id ?? null;
+    const newBlk = createBlockItem(pageId, {
       type: 'paragraph',
       properties: { text: '' },
     });
-    const next = insertSiblingAfter(blocks, anchorId, newBlk);
+    const next = insertSiblingAfter(blocksRef.current, anchorId, newBlk);
     handleBlocksChange(next, { immediate: true });
     focusBlock(newBlk._id);
-  }, [activePageId, blocks, flattenedBlocks, focusBlock, focusedBlockId, handleBlocksChange]);
+  }, [focusBlock, focusedBlockId, handleBlocksChange]);
 
   const handleJumpToHeading = useCallback(
     (blockId: string) => {
-      const y = blockYMapRef.current.get(blockId);
-      if (y !== undefined) {
-        scrollViewRef.current?.scrollTo({
-          y: Math.max(0, y),
+      if (activeSharedPageId) {
+        readOnlyListRef.current?.scrollToBlock(blockId);
+        return;
+      }
+      const idx = flattenedBlocksRef.current.findIndex(
+        (entry) => entry.block._id === blockId
+      );
+      if (idx >= 0) {
+        editorFlatListRef.current?.scrollToIndex({
+          index: idx,
           animated: true,
+          viewPosition: 0.08,
         });
       }
       focusBlock(blockId);
     },
-    [focusBlock]
+    [activeSharedPageId, focusBlock]
   );
+
+  const handleRemoveCover = useCallback(() => {
+    handleUpdateActivePage({ coverUrl: null });
+  }, [handleUpdateActivePage]);
+
+  const handleOpenIconPicker = useCallback(() => {
+    setIconPickerOpen(true);
+  }, []);
+
+  const handleTitleChange = useCallback(
+    (title: string) => {
+      handleUpdateActivePage({ title });
+    },
+    [handleUpdateActivePage]
+  );
+
+  const renderBlockItem = useCallback(
+    ({ item }: ListRenderItemInfo<FlattenedBlockEntry>) => {
+      const { block, depth, numberedIndex } = item;
+      const targetPage =
+        block.type === 'page' && block.properties.targetPageId
+          ? pageById.get(block.properties.targetPageId)
+          : undefined;
+
+      return (
+        <BlockRow
+          block={block}
+          depth={depth}
+          numberedIndex={numberedIndex}
+          isFocused={focusedBlockId === block._id}
+          targetPage={targetPage}
+          registerInputRef={registerInputRef}
+          onFocusBlock={setFocusedBlockId}
+          onTextChange={handleTextChange}
+          onEnterKey={handleEnterKey}
+          onBackspaceEmpty={handleBackspaceEmpty}
+          onUpdateProperties={handleUpdateBlockProperties}
+          onUploadImageAsset={handleUploadImageAsset}
+          onDeleteBlock={handleDeleteBlock}
+          onOpenBlockActions={handleOpenBlockActions}
+          onSelectPage={handleSelectPage}
+          onOpenImage={handleOpenImageViewer}
+        />
+      );
+    },
+    [
+      focusedBlockId,
+      handleBackspaceEmpty,
+      handleDeleteBlock,
+      handleEnterKey,
+      handleOpenBlockActions,
+      handleOpenImageViewer,
+      handleSelectPage,
+      handleTextChange,
+      handleUpdateBlockProperties,
+      handleUploadImageAsset,
+      pageById,
+      registerInputRef,
+    ]
+  );
+
+  const keyExtractor = useCallback(
+    (item: FlattenedBlockEntry) => item.block._id,
+    []
+  );
+
+  const sharedListHeader = useMemo(() => {
+    if (!sharedDetail) return null;
+    return (
+      <>
+        {sharedDetail.page.coverUrl && (
+          <Image
+            source={{ uri: resolveMediaUrl(sharedDetail.page.coverUrl) }}
+            resizeMode="cover"
+            className="h-36 w-full bg-card"
+          />
+        )}
+        <View className="px-4 pb-4 pt-6">
+          {sharedDetail.owner && (
+            <Text className="mb-2 text-xs text-muted-foreground">
+              View only · Shared by {sharedDetail.owner.name} ({sharedDetail.owner.email})
+            </Text>
+          )}
+          <View className="flex-row items-start gap-3">
+            <Text className="text-3xl">{sharedDetail.page.icon || '📄'}</Text>
+            <Text className="flex-1 text-3xl font-bold text-foreground">
+              {sharedDetail.page.title || 'Untitled'}
+            </Text>
+          </View>
+        </View>
+      </>
+    );
+  }, [sharedDetail]);
 
   if (!user) return null;
 
@@ -911,33 +1144,11 @@ export function MobileWorkspace() {
               </Button>
             </View>
           ) : (
-            <ScrollView ref={scrollViewRef} className="flex-1">
-              {sharedDetail.page.coverUrl && (
-                <Image
-                  source={{ uri: resolveMediaUrl(sharedDetail.page.coverUrl) }}
-                  resizeMode="cover"
-                  className="h-36 w-full bg-card"
-                />
-              )}
-              <View className="px-4 pb-4 pt-6">
-                {sharedDetail.owner && (
-                  <Text className="mb-2 text-xs text-muted-foreground">
-                    View only · Shared by {sharedDetail.owner.name} ({sharedDetail.owner.email})
-                  </Text>
-                )}
-                <View className="flex-row items-start gap-3">
-                  <Text className="text-3xl">{sharedDetail.page.icon || '📄'}</Text>
-                  <Text className="flex-1 text-3xl font-bold text-foreground">
-                    {sharedDetail.page.title || 'Untitled'}
-                  </Text>
-                </View>
-              </View>
-
-              <ReadOnlyBlockList
-                blocks={sharedDetail.blocks}
-                onLayoutBlock={(id, y) => blockYMapRef.current.set(id, y)}
-              />
-            </ScrollView>
+            <ReadOnlyBlockList
+              ref={readOnlyListRef}
+              blocks={sharedDetail.blocks}
+              listHeader={sharedListHeader}
+            />
           )
         ) : !activePage ? (
           <View className="flex-1 items-center justify-center px-6">
@@ -971,10 +1182,19 @@ export function MobileWorkspace() {
               </View>
             )}
 
-            <ScrollView
-              ref={scrollViewRef}
+            <FlatList
+              ref={editorFlatListRef}
               className="flex-1"
+              data={loadingBlocks ? [] : flattenedBlocks}
+              keyExtractor={keyExtractor}
+              renderItem={renderBlockItem}
+              extraData={focusedBlockId}
               keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 64 }}
+              initialNumToRender={14}
+              maxToRenderPerBatch={10}
+              updateCellsBatchingPeriod={50}
+              windowSize={9}
               refreshControl={
                 <RefreshControl
                   refreshing={refreshing}
@@ -982,104 +1202,38 @@ export function MobileWorkspace() {
                   tintColor="#EBEBEB"
                 />
               }
-            >
-              {/* Optional Cover Image */}
-              {activePage.coverUrl && (
-                <View className="relative h-36 w-full border-b border-border bg-card">
-                  <Image
-                    source={{ uri: resolveMediaUrl(activePage.coverUrl) }}
-                    resizeMode="cover"
-                    className="h-full w-full"
-                  />
-                  <Pressable
-                    onPress={() => handleUpdateActivePage({ coverUrl: null })}
-                    className="absolute right-3 top-3 rounded-md bg-black/70 px-2.5 py-1"
-                  >
-                    <Text className="text-xs text-white">Remove cover</Text>
-                  </Pressable>
-                </View>
-              )}
-
-              {/* Page Icon + Editable Title + Sub-pages */}
-              <View className="px-4 pb-3 pt-6">
-                <View className="flex-row items-start gap-3">
-                  <Pressable
-                    onPress={() => setIconPickerOpen(true)}
-                    className="h-12 w-12 items-center justify-center rounded-lg bg-card"
-                  >
-                    <Text className="text-3xl">{activePage.icon || '📄'}</Text>
-                  </Pressable>
-
-                  <TextInput
-                    value={activePage.title}
-                    onChangeText={(title) => handleUpdateActivePage({ title })}
-                    placeholder="Untitled"
-                    placeholderTextColor="#5C5C5C"
-                    multiline
-                    className="flex-1 pt-1 text-3xl font-bold text-foreground"
-                  />
-                </View>
-
-                {childPages.length > 0 && (
-                  <View className="mt-3 flex-row flex-wrap gap-2">
-                    {childPages.map((child) => (
-                      <Pressable
-                        key={child._id}
-                        onPress={() => void handleSelectPage(child._id)}
-                        className="flex-row items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 active:bg-accent"
-                      >
-                        <Text className="text-xs">{child.icon || '📄'}</Text>
-                        <Text numberOfLines={1} className="max-w-[150px] text-xs font-medium text-foreground">
-                          {child.title || 'Untitled'}
-                        </Text>
-                      </Pressable>
-                    ))}
+              onScrollToIndexFailed={(info) => {
+                editorFlatListRef.current?.scrollToOffset({
+                  offset: info.averageItemLength * info.index,
+                  animated: true,
+                });
+                setTimeout(() => {
+                  editorFlatListRef.current?.scrollToIndex({
+                    index: info.index,
+                    animated: true,
+                    viewPosition: 0.08,
+                  });
+                }, 120);
+              }}
+              ListHeaderComponent={
+                <EditablePageHeader
+                  page={activePage}
+                  childPages={childPages}
+                  onRemoveCover={handleRemoveCover}
+                  onOpenIconPicker={handleOpenIconPicker}
+                  onTitleChange={handleTitleChange}
+                  onSelectPage={handleSelectPage}
+                />
+              }
+              ListFooterComponent={
+                loadingBlocks ? (
+                  <View className="flex-row items-center gap-2 px-2 py-6">
+                    <ActivityIndicator size="small" color="#9B9B9B" />
+                    <Text className="text-xs text-muted-foreground">
+                      Loading blocks from MongoDB...
+                    </Text>
                   </View>
-                )}
-              </View>
-
-              {/* Blocks List */}
-              {loadingBlocks ? (
-                <View className="flex-row items-center gap-2 px-5 py-6">
-                  <ActivityIndicator size="small" color="#9B9B9B" />
-                  <Text className="text-xs text-muted-foreground">
-                    Loading blocks from MongoDB...
-                  </Text>
-                </View>
-              ) : (
-                <View className="gap-0.5 px-3 pb-16">
-                  {flattenedBlocks.map(({ block, depth, numberedIndex }) => (
-                    <BlockRow
-                      key={block._id}
-                      block={block}
-                      depth={depth}
-                      numberedIndex={numberedIndex}
-                      isFocused={focusedBlockId === block._id}
-                      allPages={pages}
-                      registerInputRef={registerInputRef}
-                      onLayoutBlock={(id, y) => blockYMapRef.current.set(id, y)}
-                      onFocusBlock={setFocusedBlockId}
-                      onTextChange={handleTextChange}
-                      onEnterKey={handleEnterKey}
-                      onBackspaceEmpty={handleBackspaceEmpty}
-                      onUpdateProperties={(id, updates, immediate) => {
-                        const next = blocks.map((b) =>
-                          b._id === id
-                            ? { ...b, properties: { ...b.properties, ...updates } }
-                            : b
-                        );
-                        handleBlocksChange(next, { immediate });
-                      }}
-                      onUploadImageAsset={handleUploadImageAsset}
-                      onDeleteBlock={handleDeleteBlock}
-                      onOpenBlockActions={(id) => setActionSheetBlockId(id)}
-                      onSelectPage={(id) => void handleSelectPage(id)}
-                      onOpenImage={(id, aspectRatio) =>
-                        setImageViewerState({ blockId: id, aspectRatio })
-                      }
-                    />
-                  ))}
-
+                ) : (
                   <Pressable
                     onPress={handleAddSiblingFromToolbar}
                     className="mt-3 flex-row items-center gap-2 rounded-lg px-3 py-3 active:bg-accent/40"
@@ -1087,9 +1241,9 @@ export function MobileWorkspace() {
                     <Plus size={16} color="#737373" />
                     <Text className="text-sm text-muted-foreground">Tap to add a block</Text>
                   </Pressable>
-                </View>
-              )}
-            </ScrollView>
+                )
+              }
+            />
 
             <EditorToolbar
               hasFocusedBlock={Boolean(focusedBlockId)}

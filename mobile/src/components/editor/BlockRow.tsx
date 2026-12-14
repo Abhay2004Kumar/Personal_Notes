@@ -1,5 +1,5 @@
 import { Check, Copy, FileText, MoreVertical } from 'lucide-react-native';
-import React, { useState } from 'react';
+import React, { memo, useState } from 'react';
 import {
   Pressable,
   TextInput,
@@ -20,9 +20,8 @@ interface BlockRowProps {
   depth: number;
   numberedIndex: number;
   isFocused: boolean;
-  allPages: PageItem[];
+  targetPage?: PageItem;
   registerInputRef: (blockId: string, ref: BlockTextInputRef | null) => void;
-  onLayoutBlock: (blockId: string, y: number) => void;
   onFocusBlock: (blockId: string) => void;
   onTextChange: (blockId: string, nextText: string) => void;
   onEnterKey: (blockId: string) => void;
@@ -39,14 +38,13 @@ interface BlockRowProps {
   onOpenImage?: (blockId: string, aspectRatio: number | null) => void;
 }
 
-export function BlockRow({
+export const BlockRow = memo(function BlockRow({
   block,
   depth,
   numberedIndex,
   isFocused,
-  allPages,
+  targetPage,
   registerInputRef,
-  onLayoutBlock,
   onFocusBlock,
   onTextChange,
   onEnterKey,
@@ -145,33 +143,25 @@ export function BlockRow({
           <ImageBlockCard
             block={block}
             onUploadAsset={onUploadImageAsset}
-            onUpdateProperties={(updates, immediate) =>
-              onUpdateProperties(block._id, updates, immediate)
-            }
-            onDelete={() => onDeleteBlock(block._id)}
-            onOpenImage={
-              onOpenImage ? (aspectRatio) => onOpenImage(block._id, aspectRatio) : undefined
-            }
+            onUpdateProperties={onUpdateProperties}
+            onDelete={onDeleteBlock}
+            onOpenImage={onOpenImage}
           />
         </View>
       );
     }
 
     if (block.type === 'page') {
-      const target = block.properties.targetPageId
-        ? allPages.find((p) => p._id === block.properties.targetPageId)
-        : undefined;
-
       return (
         <Pressable
           onPress={() => {
-            if (target) onSelectPage(target._id);
+            if (targetPage) onSelectPage(targetPage._id);
           }}
           className="my-1 flex-1 flex-row items-center gap-2.5 rounded-lg border border-border bg-card px-3 py-2.5 active:bg-accent"
         >
-          <Text className="text-base">{target?.icon || '📄'}</Text>
+          <Text className="text-base">{targetPage?.icon || '📄'}</Text>
           <Text numberOfLines={1} className="flex-1 text-sm font-medium text-foreground">
-            {target?.title || currentText || 'Untitled Sub-page'}
+            {targetPage?.title || currentText || 'Untitled Sub-page'}
           </Text>
           <FileText size={14} color="#9B9B9B" />
         </Pressable>
@@ -208,6 +198,7 @@ export function BlockRow({
           <TextInput
             ref={(el) => registerInputRef(block._id, el)}
             multiline
+            scrollEnabled={false}
             value={currentText}
             onFocus={() => onFocusBlock(block._id)}
             onChangeText={handleChangeText}
@@ -227,6 +218,7 @@ export function BlockRow({
       <TextInput
         ref={(el) => registerInputRef(block._id, el)}
         multiline
+        scrollEnabled={false}
         value={currentText}
         onFocus={() => onFocusBlock(block._id)}
         onChangeText={handleChangeText}
@@ -295,7 +287,6 @@ export function BlockRow({
 
   return (
     <View
-      onLayout={(e) => onLayoutBlock(block._id, e.nativeEvent.layout.y)}
       className={cn(
         'flex-row items-start gap-1 rounded-lg px-1 py-0.5',
         isFocused && 'bg-accent/35'
@@ -318,4 +309,4 @@ export function BlockRow({
       </Pressable>
     </View>
   );
-}
+});

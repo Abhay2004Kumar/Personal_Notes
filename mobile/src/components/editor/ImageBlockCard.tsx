@@ -1,6 +1,6 @@
 import * as ImagePicker from 'expo-image-picker';
 import { Camera, ImagePlus, Link2, RefreshCw, Trash2 } from 'lucide-react-native';
-import React, { useState } from 'react';
+import React, { memo, useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, TextInput, View } from 'react-native';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -17,12 +17,16 @@ export interface UploadedImagePayload {
 interface ImageBlockCardProps {
   block: BlockItem;
   onUploadAsset: (asset: LocalImageAsset) => Promise<UploadedImagePayload>;
-  onUpdateProperties: (updates: Partial<BlockProperties>, immediate?: boolean) => void;
-  onDelete: () => void;
-  onOpenImage?: (aspectRatio: number | null) => void;
+  onUpdateProperties: (
+    blockId: string,
+    updates: Partial<BlockProperties>,
+    immediate?: boolean
+  ) => void;
+  onDelete: (blockId: string) => void;
+  onOpenImage?: (blockId: string, aspectRatio: number | null) => void;
 }
 
-export function ImageBlockCard({
+export const ImageBlockCard = memo(function ImageBlockCard({
   block,
   onUploadAsset,
   onUpdateProperties,
@@ -75,6 +79,7 @@ export function ImageBlockCard({
       });
 
       onUpdateProperties(
+        block._id,
         {
           url: uploaded.url,
           publicId: uploaded.publicId,
@@ -89,6 +94,13 @@ export function ImageBlockCard({
       setUploading(false);
     }
   };
+
+  const handleOpenPreview = useCallback(
+    (aspectRatio: number | null) => {
+      onOpenImage?.(block._id, aspectRatio);
+    },
+    [block._id, onOpenImage]
+  );
 
   const widthPercent =
     typeof block.properties.width === 'number'
@@ -132,7 +144,7 @@ export function ImageBlockCard({
                 <Link2 size={15} color="#EBEBEB" />
                 <Text>URL</Text>
               </Button>
-              <Button size="sm" variant="ghost" onPress={onDelete}>
+              <Button size="sm" variant="ghost" onPress={() => onDelete(block._id)}>
                 <Trash2 size={15} color="#E04F4F" />
               </Button>
             </View>
@@ -151,7 +163,7 @@ export function ImageBlockCard({
                   onPress={() => {
                     const trimmed = urlInput.trim();
                     if (trimmed) {
-                      onUpdateProperties({ url: trimmed, width: 100 }, true);
+                      onUpdateProperties(block._id, { url: trimmed, width: 100 }, true);
                       setUrlInput('');
                     }
                   }}
@@ -175,7 +187,7 @@ export function ImageBlockCard({
         widthPercent={widthPercent}
         caption={block.properties.caption}
         alt={block.properties.alt}
-        onOpen={onOpenImage}
+        onOpen={onOpenImage ? handleOpenPreview : undefined}
       />
 
       <View className="mt-2.5 w-full flex-row items-center justify-between gap-2">
@@ -183,7 +195,7 @@ export function ImageBlockCard({
           {([50, 75, 100] as const).map((pct) => (
             <Pressable
               key={pct}
-              onPress={() => onUpdateProperties({ width: pct }, true)}
+              onPress={() => onUpdateProperties(block._id, { width: pct }, true)}
               className={`rounded px-2 py-1 ${
                 widthPercent === pct ? 'bg-primary' : 'bg-secondary'
               }`}
@@ -208,7 +220,7 @@ export function ImageBlockCard({
             <RefreshCw size={15} color="#9B9B9B" />
           </Pressable>
           <Pressable
-            onPress={onDelete}
+            onPress={() => onDelete(block._id)}
             accessibilityLabel="Delete image block"
             className="rounded p-1.5 active:bg-destructive/20"
           >
@@ -219,7 +231,7 @@ export function ImageBlockCard({
 
       <TextInput
         value={block.properties.caption ?? ''}
-        onChangeText={(caption) => onUpdateProperties({ caption })}
+        onChangeText={(caption) => onUpdateProperties(block._id, { caption })}
         placeholder="Write a caption..."
         placeholderTextColor="#737373"
         className="mt-1.5 w-full text-center text-xs text-muted-foreground"
@@ -233,4 +245,4 @@ export function ImageBlockCard({
       )}
     </View>
   );
-}
+});

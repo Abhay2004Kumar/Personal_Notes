@@ -1,11 +1,14 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, Eye, ListTree, Lock } from 'lucide-react-native';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Image, Pressable, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AuthScreen } from '@/components/auth/AuthScreen';
 import { HeadingOutlineModal } from '@/components/editor/HeadingOutlineModal';
-import { ReadOnlyBlockList } from '@/components/editor/ReadOnlyBlockList';
+import {
+  ReadOnlyBlockList,
+  type ReadOnlyBlockListHandle,
+} from '@/components/editor/ReadOnlyBlockList';
 import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import { useAuth } from '@/context/AuthContext';
@@ -23,8 +26,7 @@ export default function SharedNoteRouteScreen() {
   const [error, setError] = useState<string | null>(null);
   const [outlineOpen, setOutlineOpen] = useState(false);
 
-  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
-  const blockYMapRef = useRef<Map<string, number>>(new Map());
+  const readOnlyListRef = useRef<ReadOnlyBlockListHandle | null>(null);
 
   const loadNote = useCallback(async () => {
     if (!token) return;
@@ -51,6 +53,35 @@ export default function SharedNoteRouteScreen() {
       void loadNote();
     }
   }, [authLoading, loadNote, user]);
+
+  const listHeader = useMemo(() => {
+    if (!data) return null;
+    return (
+      <>
+        {data.page.coverUrl && (
+          <Image
+            source={{ uri: resolveMediaUrl(data.page.coverUrl) }}
+            resizeMode="cover"
+            className="h-36 w-full bg-card"
+          />
+        )}
+
+        <View className="px-4 pb-4 pt-6">
+          {data.owner && (
+            <Text className="mb-2 text-xs text-muted-foreground">
+              Shared by {data.owner.name} ({data.owner.email})
+            </Text>
+          )}
+          <View className="flex-row items-start gap-3">
+            <Text className="text-3xl">{data.page.icon || '📄'}</Text>
+            <Text className="flex-1 text-3xl font-bold text-foreground">
+              {data.page.title || 'Untitled'}
+            </Text>
+          </View>
+        </View>
+      </>
+    );
+  }, [data]);
 
   if (authLoading || loading) {
     return (
@@ -120,34 +151,11 @@ export default function SharedNoteRouteScreen() {
         </View>
       </View>
 
-      <ScrollView ref={scrollViewRef} className="flex-1">
-        {data.page.coverUrl && (
-          <Image
-            source={{ uri: resolveMediaUrl(data.page.coverUrl) }}
-            resizeMode="cover"
-            className="h-36 w-full bg-card"
-          />
-        )}
-
-        <View className="px-4 pb-4 pt-6">
-          {data.owner && (
-            <Text className="mb-2 text-xs text-muted-foreground">
-              Shared by {data.owner.name} ({data.owner.email})
-            </Text>
-          )}
-          <View className="flex-row items-start gap-3">
-            <Text className="text-3xl">{data.page.icon || '📄'}</Text>
-            <Text className="flex-1 text-3xl font-bold text-foreground">
-              {data.page.title || 'Untitled'}
-            </Text>
-          </View>
-        </View>
-
-        <ReadOnlyBlockList
-          blocks={data.blocks}
-          onLayoutBlock={(id, y) => blockYMapRef.current.set(id, y)}
-        />
-      </ScrollView>
+      <ReadOnlyBlockList
+        ref={readOnlyListRef}
+        blocks={data.blocks}
+        listHeader={listHeader}
+      />
 
       <HeadingOutlineModal
         visible={outlineOpen}
@@ -155,10 +163,7 @@ export default function SharedNoteRouteScreen() {
         activeBlockId={null}
         onClose={() => setOutlineOpen(false)}
         onJumpToHeading={(id) => {
-          const y = blockYMapRef.current.get(id);
-          if (y !== undefined) {
-            scrollViewRef.current?.scrollTo({ y: Math.max(0, y), animated: true });
-          }
+          readOnlyListRef.current?.scrollToBlock(id);
         }}
       />
     </SafeAreaView>

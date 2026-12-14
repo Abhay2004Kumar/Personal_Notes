@@ -1,9 +1,10 @@
 import { ImageOff, Maximize2, RotateCw } from 'lucide-react-native';
-import React, { useEffect, useState } from 'react';
+import React, { memo, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
   Keyboard,
+  Platform,
   Pressable,
   useWindowDimensions,
   View,
@@ -19,17 +20,24 @@ interface BlockImagePreviewProps {
   onOpen?: (aspectRatio: number | null) => void;
 }
 
-export function BlockImagePreview({
+// Cache resolved aspect ratios across FlatList cell recycling so scrolling never jumps.
+const aspectRatioCache = new Map<string, number>();
+
+export const BlockImagePreview = memo(function BlockImagePreview({
   uri,
   widthPercent = 100,
   caption,
   alt,
   onOpen,
 }: BlockImagePreviewProps) {
-  const { height: windowHeight } = useWindowDimensions();
-  const [aspectRatio, setAspectRatio] = useState<number | null>(null);
-  const [containerWidth, setContainerWidth] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const [aspectRatio, setAspectRatio] = useState<number | null>(
+    () => (uri ? aspectRatioCache.get(uri) ?? null : null)
+  );
+  const [containerWidth, setContainerWidth] = useState(() =>
+    Math.max(120, Math.round(((windowWidth - 56) * Math.min(100, Math.max(25, widthPercent))) / 100))
+  );
+  const [loading, setLoading] = useState(() => !(uri && aspectRatioCache.has(uri)));
   const [error, setError] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
   const [viewerOpen, setViewerOpen] = useState(false);
@@ -38,8 +46,9 @@ export function BlockImagePreview({
   const maxInlineHeight = Math.max(240, Math.round(windowHeight * 0.65));
 
   useEffect(() => {
-    setAspectRatio(null);
-    setLoading(true);
+    const cached = uri ? aspectRatioCache.get(uri) ?? null : null;
+    setAspectRatio(cached);
+    setLoading(!cached);
     setError(false);
 
     if (!uri) {
@@ -48,12 +57,18 @@ export function BlockImagePreview({
       return;
     }
 
+    if (cached) {
+      return;
+    }
+
     let active = true;
     Image.getSize(
       uri,
       (width, height) => {
         if (active && width > 0 && height > 0) {
-          setAspectRatio(width / height);
+          const ratio = width / height;
+          aspectRatioCache.set(uri, ratio);
+          setAspectRatio(ratio);
         }
       },
       () => {
@@ -86,7 +101,7 @@ export function BlockImagePreview({
       style={{ width: `${clampedWidth}%` }}
       onLayout={(e) => {
         const nextWidth = e.nativeEvent.layout.width;
-        if (nextWidth > 0 && Math.abs(nextWidth - containerWidth) > 0.5) {
+        if (nextWidth > 0 && Math.abs(nextWidth - containerWidth) > 1) {
           setContainerWidth(nextWidth);
         }
       }}
@@ -100,6 +115,7 @@ export function BlockImagePreview({
           </Text>
           <Pressable
             onPress={() => {
+              aspectRatioCache.delete(uri);
               setError(false);
               setLoading(true);
               setRetryKey((k) => k + 1);
@@ -133,10 +149,14 @@ export function BlockImagePreview({
             key={`${uri}-${retryKey}`}
             source={{ uri }}
             resizeMode="contain"
+            resizeMethod="resize"
+            fadeDuration={Platform.OS === 'android' ? 0 : undefined}
             onLoad={(e) => {
               const src = e.nativeEvent?.source;
               if (src && src.width > 0 && src.height > 0) {
-                setAspectRatio(src.width / src.height);
+                const ratio = src.width / src.height;
+                aspectRatioCache.set(uri, ratio);
+                setAspectRatio(ratio);
               }
               setLoading(false);
             }}
@@ -189,4 +209,4 @@ export function BlockImagePreview({
       )}
     </View>
   );
-}
+});
